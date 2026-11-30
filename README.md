@@ -454,6 +454,10 @@ almost every denial is the boundary working, and a total said nothing. `seisin r
 split for its own run. The MCP server (`seisin mcp`) is read-only and answers an agent's questions about
 its own situation. **[The log, `review`, the console, the MCP server and walls →](https://github.com/carlostapiacl/seisin/blob/main/docs/log.md)**
 
+The MCP server is listed on Glama:
+
+[![carlostapiacl/seisin MCP server](https://glama.ai/mcp/servers/carlostapiacl/seisin/badge)](https://glama.ai/mcp/servers/carlostapiacl/seisin)
+
 ## How it holds
 
 | layer | what it does | can it be talked around? |
