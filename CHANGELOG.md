@@ -10,6 +10,11 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.3 — 2026-11-30
+
+- Listed in the official MCP Registry as `io.github.carlostapiacl/seisin`: `package.json` carries `mcpName`, and
+  `server.json` describes the server (`seisin mcp`, stdio). Nothing else changed.
+
 ## 0.10.2 — 2026-11-27
 
 - **The console over a large directory of runs opens at once.** Its first read of the runs held

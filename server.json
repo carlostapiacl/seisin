@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.carlostapiacl/seisin",
+  "description": "Read-only view of an agent's role: whose a path is, why a write was denied, open requests.",
+  "repository": {
+    "url": "https://github.com/carlostapiacl/seisin",
+    "source": "github"
+  },
+  "version": "0.10.3",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "seisin",
+      "version": "0.10.3",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}
