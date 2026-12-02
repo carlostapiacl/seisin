@@ -10,6 +10,12 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.4 — 2026-12-01
+
+- **Runs under tartaros 0.1.0-alpha.28.** It adds per-port destinations (`HOST:PORT`) and Git over SSH through
+  the broker. Its new default that every `--profile` denies reading credential locations does not touch seisin,
+  which does not pass `--profile`. The suite gives the same result as with alpha.26.
+
 ## 0.10.3 — 2026-11-30
 
 - Listed in the official MCP Registry as `io.github.carlostapiacl/seisin`: `package.json` carries `mcpName`, and
