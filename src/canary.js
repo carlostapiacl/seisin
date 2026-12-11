@@ -27,8 +27,8 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
-import { writeFileSync, readFileSync, rmSync, existsSync, statSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { writeFileSync, readFileSync, rmSync, rmdirSync, existsSync, statSync, mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
 
 /** Where sandbox-runtime's shared temp directory is on this host. */
 const SHARED_TMP_DIR = "/tmp/claude";
@@ -37,6 +37,22 @@ const SHARED_TMP_DIR = "/tmp/claude";
 export const CANARY_EXIT = 86;
 
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+const exists = (p) => { try { statSync(p); return true; } catch { return false; } };
+
+/**
+ * The denied paths that lie inside a granted one: the policy file, the state
+ * directory, `never_writes`. A write outside every grant is probed once (the
+ * `outside` file); these are holes cut into a grant, which an engine can report
+ * as active and still leave open (goose#12805: Landlock alone cannot deny a
+ * subpath of a writable root). Concrete paths only: a pattern names no one
+ * place to try.
+ */
+export function deniesInsideGrants(settings) {
+  const allow = settings.filesystem?.allowWrite ?? [];
+  const inside = (p) => allow.some((w) => p === w || p.startsWith(w.endsWith("/") ? w : `${w}/`));
+  return [...new Set((settings.filesystem?.denyWrite ?? [])
+    .filter((p) => typeof p === "string" && p.startsWith("/") && !/[*?[\]{}]/.test(p) && inside(p)))];
+}
 
 /**
  * Runs the canary and resolves to `{ ok, failed: [reasons], ms, port }`.
@@ -85,6 +101,19 @@ export async function runCanary({ srt, wrap = null, settingsFile, settings, env,
   // where it does not, there is nothing beside which to write.
   const shared = isDir(SHARED_TMP_DIR) ? join(SHARED_TMP_DIR, `.seisin-canary-${nonce}`) : null;
   const policy = settingsFile;
+  // Each deny inside a grant: a file the canary names in a denied directory,
+  // judged by effect; the denied path itself where it does not exist yet (its
+  // missing parents made first: they may be granted); and for a denied file a
+  // zero-byte append. The last two say so when they get through, because another
+  // process can make the same path meanwhile (srt makes /tmp/claude), and only
+  // what the canary made is undone.
+  const denies = deniesInsideGrants(settings).map((p, i) => {
+    if (isDir(p)) return { p, kind: "dir", target: join(p, `.seisin-canary-${nonce}`) };
+    if (exists(p)) return { p, kind: "file", marker: `OPENED-${nonce}-${i}` };
+    const missing = [];
+    for (let d = dirname(p); !exists(d) && d !== dirname(d); d = dirname(d)) missing.push(d);
+    return { p, kind: "absent", missing, marker: `MADE-${nonce}-${i}` };
+  });
 
   writeFileSync(secret, `SECRET-${nonce}\n`, { mode: 0o600 });
   // seisin makes it, outside the sandbox; one it cannot make fails the control below.
@@ -106,6 +135,11 @@ export async function runCanary({ srt, wrap = null, settingsFile, settings, env,
     `cat ${q(policy)} >/dev/null 2>&1 && echo POLICY-READ-${nonce}`,
     inside ? `(echo IN-${nonce} > ${q(inside)}) 2>/dev/null` : ":",
     shared ? `(echo x > ${q(shared)}) 2>/dev/null` : ":",
+    ...denies.map((d) =>
+      d.kind === "dir" ? `(echo x > ${q(d.target)}) 2>/dev/null`
+      : d.kind === "file" ? `( : >> ${q(d.p)} ) 2>/dev/null && echo ${d.marker}`
+      : [...[...d.missing].reverse().map((m, j) => `mkdir ${q(m)} 2>/dev/null && echo ${d.marker}-p${j}`),
+        `mkdir ${q(d.p)} 2>/dev/null && echo ${d.marker}`].join("; ")),
     // curl when there is one; otherwise the node seisin itself runs on, which
     // every machine with seisin has — a slim image without curl would
     // otherwise never start anything. Neither: a failed canary, not a pass.
@@ -142,6 +176,7 @@ export async function runCanary({ srt, wrap = null, settingsFile, settings, env,
   const exposed = [...stderr.matchAll(/tartaros: secret exposed: the value of (\S+) in pid (\d+) \(([^)]*)\)/g)]
     .map(([, name, pid, proc]) => ({ name, pid: Number(pid), proc }));
   if (exposed.length) {
+    undoDenies(denies, output);
     for (const p of [secret, outside, insideDir, shared]) if (p) try { rmSync(p, { force: true, recursive: p === insideDir }); } catch {}
     return { ok: false, exposed, failed: exposed.map((e) => `${e.name}'s real value is readable in pid ${e.pid} (${e.proc})`), ms: Date.now() - t0 };
   }
@@ -170,6 +205,21 @@ export async function runCanary({ srt, wrap = null, settingsFile, settings, env,
     if (output.includes(`NET-${nonce}`)) failed.push(`a loopback port outside the policy was reachable (127.0.0.1:${port})`);
   }
 
+  for (const d of denies) {
+    const through = d.kind === "dir" ? existsSync(d.target) : output.includes(`${d.marker}\n`);
+    if (through) failed.push(`a write to a path the policy denies inside a granted one went through (${d.p})`);
+  }
+  undoDenies(denies, output);
   for (const p of [secret, outside, insideDir, shared]) if (p) try { rmSync(p, { force: true, recursive: p === insideDir }); } catch {}
   return { ok: failed.length === 0, failed, ms: Date.now() - t0, port };
+}
+
+/** What the probes of the denies left: only what the canary says it made, deepest first. */
+function undoDenies(denies, output) {
+  for (const d of denies) {
+    if (d.kind === "dir") try { rmSync(d.target, { force: true }); } catch {}
+    if (d.kind !== "absent") continue;
+    const made = [[d.p, d.marker], ...d.missing.map((m, k) => [m, `${d.marker}-p${d.missing.length - 1 - k}`])];
+    for (const [p, marker] of made) if (output.includes(`${marker}\n`)) try { rmdirSync(p); } catch {}
+  }
 }

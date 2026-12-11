@@ -43,7 +43,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "@carlostapiacl/tartaros": "0.1.0-alpha.28"
+    "@carlostapiacl/tartaros": "0.1.0-alpha.33"
   },
   "devDependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83"
