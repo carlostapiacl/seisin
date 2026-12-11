@@ -10,6 +10,14 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+- **The canary tries each path the policy denies inside a granted one.** It probed one write outside every grant;
+  a deny cut into a grant (`seisin.toml`, `.seisin`, `never_writes`) is the kind a sandbox can report as active and
+  still leave open. Each concrete one is tried before the agent starts, and only what the canary made is undone. A
+  write that goes through stops the run, as the other probes do.
+- **Runs under tartaros 0.1.0-alpha.33.** From alpha.30 it checks trust-handoff names made during a run at any depth
+  on Linux (`.git/config`, `.claude/settings.json`, `.git/commondir`), and alpha.33 reports each write deny as held
+  in `explain --json`.
+
 ## 0.10.4 — 2026-12-01
 
 - **Runs under tartaros 0.1.0-alpha.28.** It adds per-port destinations (`HOST:PORT`) and Git over SSH through
