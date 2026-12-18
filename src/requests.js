@@ -664,7 +664,8 @@ export function refuseIfBarred(config, request) {
   // resolves is not granted, whatever it would resolve to (plainTarget).
   if (String(request.target ?? "").startsWith("/"))
     throw new Error(`"${String(request.target)}" is absolute: a request names a path relative to the root. Decline it.`);
-  if (!plainTarget(request.target))
+  // The root itself (".") is left to the whole-repository rule below, which says why.
+  if (!plainTarget(request.target) && !["", ".", "./"].includes(String(request.target ?? "").trim()))
     throw new Error(
       `"${String(request.target)}" is not a plain path relative to the root (no ".", "..", empty segments or hidden ` +
       `characters): a request cannot be granted under a name other than the path it opens. Decline it.`);
