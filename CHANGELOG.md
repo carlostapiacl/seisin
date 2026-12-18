@@ -10,6 +10,8 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.5 — 2026-12-18
+
 - **Only the kernel's denials are read from the system log.** The watcher and its recovery asked `log` for
   every message ending in `_SBX`, from any process. Measured under tartaros 0.1.0-alpha.37: a role's own
   `logger "Sandbox: … deny(1) … CMD64_…_END_x_SBX"` reached the stream, and a line naming the run's command
