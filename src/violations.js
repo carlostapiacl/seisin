@@ -52,8 +52,16 @@ export { shellSplit, isOurs, descends, processTree, underAnotherRun } from "./de
 
 /** Only sandbox-runtime tags its violations this way. Everything else on the
  *  machine — Safari, mDNSResponder, Spotlight — is filtered out by the OS
- *  before a byte reaches us, which is why the predicate is not a grep. */
-const PREDICATE = 'eventMessage ENDSWITH "_SBX"';
+ *  before a byte reaches us, which is why the predicate is not a grep.
+ *
+ *  And only the kernel reports them: a Seatbelt denial is logged by pid 0.
+ *  Without that half any process could write one — measured under tartaros
+ *  0.1.0-alpha.37: `logger "Sandbox: bash(1) deny(1) … CMD64_…_END_x_SBX"` from
+ *  inside the sandbox reached the stream, and a line that matched the run's
+ *  own command taught attribution a false suffix, after which every real
+ *  denial of the run counted as another run's. With `processID == 0` the same
+ *  line never arrives, and the kernel's still do. */
+export const PREDICATE = 'eventMessage ENDSWITH "_SBX" AND processID == 0';
 
 /**
  * What `log stream` prints in place of the messages it could not keep up with.

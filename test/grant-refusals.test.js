@@ -221,3 +221,27 @@ test("a read of a key in a key directory is still granted as a key", () => {
   assert.deepEqual(loadConfig(join(box, "seisin.toml")).roles.a.keys.length, 1);
   assert.deepEqual(pending(requestsPath(box)), []);
 });
+
+test("a request is granted only under the plain path it opens: no '..', no hidden characters", async () => {
+  const { refuseIfBarred, plainTarget } = await import("../src/requests.js");
+  const box = repo("seisin-x-dotdot-", '[roles.a]\nwrites = ["a/**"]\nkeys = []\n\n[roles.b]\nwrites = ["src/**"]\n');
+  const cfg = loadConfig(join(box, "seisin.toml"));
+  // `src/../**` read as a folder and, joined to the root, granted the root;
+  // `tests/../../**` the folder above it.
+  for (const target of ["src/../x", "tests/../../x", "/etc/x", "a//b", "./b/x", "b/\u202ex"]) {
+    assert.equal(plainTarget(target), false, target);
+    assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target }), /not a plain path|is absolute/, target);
+  }
+  // The whole-repo rule reads the grant as the path it resolves to.
+  assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "src/x.ts", grant: "src/../**" }), /whole repository/);
+  assert.doesNotThrow(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "src/x.ts" }));
+});
+
+test("the hook's socket cannot queue a request whose target climbs", async () => {
+  const { intake } = await import("../src/intake.js");
+  const box = repo("seisin-x-sock-", '[roles.a]\nwrites = ["a/**"]\nkeys = []\n\n[roles.b]\nwrites = ["src/**"]\n');
+  const cfg = loadConfig(join(box, "seisin.toml"));
+  const take = intake({ config: cfg, role: "a", runId: "r1", label: "r1", observe: false, settings: { filesystem: {}, network: {} }, notify: null, expectDenied: [] });
+  for (const target of ["src/../x", "src/x.ts"]) take.fromHook("requests", { action: "write", target });
+  assert.deepEqual(pending(requestsPath(box)).map((r) => r.target), ["src/x.ts"]);
+});

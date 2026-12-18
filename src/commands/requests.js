@@ -138,7 +138,7 @@ export function grant(config, argv = []) {
   // said yes, the role had the path, and the queue kept asking.
   if (!changed) {
     out(
-      `\n  ${C.green}already granted${C.off}  ${req.role} → ${C.b}${req.grant}${C.off}\n` +
+      `\n  ${C.green}already granted${C.off}  ${req.role} → ${C.b}${safe(req.grant)}${C.off}\n` +
       `  ${C.dim}${config.path} already gives it; nothing written, the request is closed.${C.off}\n` + warn + "\n"
     );
     out(remaining(config));
@@ -150,9 +150,9 @@ export function grant(config, argv = []) {
   // out later.
   const others = req.action === "read" ? keyHolders(config, req.target).filter((r) => r !== req.role) : [];
   out(
-    `\n  ${C.green}granted${C.off}  ${req.role} → ${C.b}${req.grant}${C.off}\n` +
+    `\n  ${C.green}granted${C.off}  ${req.role} → ${C.b}${safe(req.grant)}${C.off}\n` +
     (others.length
-      ? `  ${C.yellow}shared: ${req.grant} is also declared by ${others.join(", ")} — both roles read it now${C.off}\n`
+      ? `  ${C.yellow}shared: ${safe(req.grant)} is also declared by ${others.join(", ")} — both roles read it now${C.off}\n`
       : "") + warn +
     `  ${C.dim}written into ${config.path} with its provenance. It applies on the next run.${C.off}\n\n`
   );
@@ -182,8 +182,8 @@ export function decline(config, argv = []) {
     select: (current) => pick(current, argv[0], "decline"),
   }));
   out(
-    `\n  ${C.yellow}declined${C.off}  ${req.role} ✕ ${req.grant}\n` +
-    `  ${C.dim}${reason || "no reason recorded"}${C.off}\n` +
+    `\n  ${C.yellow}declined${C.off}  ${req.role} ✕ ${safe(req.grant)}\n` +
+    `  ${C.dim}${safe(reason) || "no reason recorded"}${C.off}\n` +
     (stillAllowed
       ? `  ${C.yellow}${req.role} keeps it: declining closes the request and does not edit ${config.path}.${C.off}\n` +
         `  ${C.dim}${safe(stillAllowed)}${C.off}\n`

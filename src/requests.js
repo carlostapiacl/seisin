@@ -32,7 +32,7 @@ import { decideHandoff, chainOf, isKeyRequest } from "./handoff.js";
 import { protectedBy } from "./surface.js";
 import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, posix } from "node:path";
 import { tomlString } from "./layout.js";
 import { defaultStateDir, stateDir } from "./state.js";
 import { send } from "./spool.js";
@@ -631,6 +631,26 @@ export function markStale(queue, entries, { runs = STALE_RUNS, gapMs = RUN_GAP_M
 }
 
 /**
+ * A path as a request may name it: relative to the root, one way to write it.
+ *
+ * A request from the hook's socket carries the target the process inside the
+ * sandbox wrote. `src/../**` passed the rule below as text and then, joined to
+ * the root, granted the root itself; `tests/../../**` granted the folder above
+ * it, and `.secrets/x/../stripe.txt` another role's key under a name the queue
+ * did not say. So the target has to be the path it resolves to: no `.` or `..`
+ * segment, no empty one, not absolute, and nothing a terminal would not show
+ * (control, bidirectional and zero-width characters). A kernel denial is
+ * already written that way; a sibling directory a person put in the policy by
+ * hand (`../shared/**`) is the policy's own choice, and not a request's.
+ */
+export function plainTarget(target) {
+  const t = String(target ?? "");
+  if (!t || t.startsWith("/") || t.includes("\\")) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(t)) return false;
+  return t.split("/").every((seg, i, all) => seg !== "." && seg !== ".." && (seg !== "" || i === all.length - 1));
+}
+
+/**
  * Refuses a grant that `never_writes` would cancel, before anything is written.
  *
  * A request filed before the subtraction existed can still be in the queue.
@@ -640,6 +660,14 @@ export function markStale(queue, entries, { runs = STALE_RUNS, gapMs = RUN_GAP_M
  * decision; seisin will not make it by writing one of them silently.
  */
 export function refuseIfBarred(config, request) {
+  // Before anything reads it: a target that is not written the one way it
+  // resolves is not granted, whatever it would resolve to (plainTarget).
+  if (String(request.target ?? "").startsWith("/"))
+    throw new Error(`"${String(request.target)}" is absolute: a request names a path relative to the root. Decline it.`);
+  if (!plainTarget(request.target))
+    throw new Error(
+      `"${String(request.target)}" is not a plain path relative to the root (no ".", "..", empty segments or hidden ` +
+      `characters): a request cannot be granted under a name other than the path it opens. Decline it.`);
   // A read is granted as a key, and a key lives in a [keys] dir. Anything else
   // written into `keys` leaves the role with a policy that `check` and `run`
   // refuse, so the grant is refused first, with nothing written.
@@ -692,7 +720,7 @@ export function refuseIfBarred(config, request) {
    * editing the policy, not from approving one denial.
    */
   const grant = request.grant ?? grantFor(request);
-  const g = String(grant).replace(/^\.\/+/, "").replace(/\/+$/, "");
+  const g = posix.normalize(String(grant)).replace(/^\.\/+/, "").replace(/\/+$/, "");
   if (["", ".", "*", "**", "./**"].includes(g) || /^(\*\*\/)*\*\*$/.test(g))
     throw new Error(
       `this request would grant ${request.role} the whole repository ("${grant}"), every other ` +

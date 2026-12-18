@@ -34,7 +34,10 @@ export const C =
  * On disk they are already JSON-escaped; this is for the screen. Stripped, not
  * rendered, so what shows is the literal path with the control bytes removed.
  */
-export const safe = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+// Also the characters that change what is shown without showing themselves:
+// bidirectional overrides and isolates (U+202A–202E, U+2066–2069), zero-width
+// ones (U+200B–200F, U+2060, U+FEFF) and the line and paragraph separators.
+export const safe = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, "");
 
 export const out = (s) => process.stdout.write(s);
 export const err = (s) => process.stderr.write(s);

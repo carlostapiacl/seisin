@@ -29,6 +29,17 @@ export function setVars(list) {
       throw new Error(`--var ${item}: the name is capitals, digits and "_", and starts with a capital`);
     if (!value || /[\n\r\0]/.test(value))
       throw new Error(`--var ${name}: needs a value on one line, NAME=value`);
+    // A value names one place: an absolute path written the one way it
+    // resolves, or a word with no "/" (a port). No `..` that climbs out of
+    // what it seems to name, no relative path that means wherever seisin was
+    // started, no glob, and no "$": the policy is filled in once more when
+    // it is loaded, and a "$NAME" inside a value would be filled in again.
+    if (/[$*?[\]{}]/.test(value))
+      throw new Error(`--var ${name}: the value cannot hold "$" or a glob character (* ? [ ] { })`);
+    if (value.includes("/") && (!value.startsWith("/") || value.split("/").slice(1).some((seg, i, all) => seg === "." || seg === ".." || (seg === "" && i < all.length - 1))))
+      throw new Error(`--var ${name}=${value}: a path is absolute and written the one way it resolves (no ".", ".." or "//")`);
+    if (value === "." || value === "..")
+      throw new Error(`--var ${name}=${value}: a path is absolute and written the one way it resolves (no ".", ".." or "//")`);
     if (vars.has(name) && vars.get(name) !== value)
       throw new Error(`--var ${name}: given twice with different values`);
     vars.set(name, value);

@@ -27,7 +27,7 @@ import { browserFor } from "./browsers.js";
 import { toRepoRelative, samePath } from "./paths.js";
 import { explain, ownersOf, keyHolders, inKeyDir, privateOwner } from "./owners.js";
 import { append, logPath } from "./log.js";
-import { record, requestsPath } from "./requests.js";
+import { record, requestsPath, plainTarget } from "./requests.js";
 import { inScope, scopeOf, reachedForContent } from "./violations.js";
 import { mcpServer } from "./hook.js";
 import { policyId } from "./config.js";
@@ -213,6 +213,9 @@ export function intake({ config, role, runId, label = null, observe = false, set
      * `never_writes` path, git's metadata, or a protected one, none of which a
      * grant can open.
      */
+    // Only a target written the one way it resolves (requests.js, plainTarget):
+    // `src/../**` read as a folder and granted the root.
+    if (!plainTarget(entry.target)) return;
     const v = explain(config, role, entry.action, entry.target);
     if (v.allowed || v.neverWrites || v.gitMetadata || v.protected || v.privateTo) return;
     if (temporary(entry.action, entry.target)) return;

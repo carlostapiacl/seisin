@@ -10,6 +10,23 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+- **Only the kernel's denials are read from the system log.** The watcher and its recovery asked `log` for
+  every message ending in `_SBX`, from any process. Measured under tartaros 0.1.0-alpha.37: a role's own
+  `logger "Sandbox: … deny(1) … CMD64_…_END_x_SBX"` reached the stream, and a line naming the run's command
+  taught attribution a false suffix, after which the run's real denials counted as another run's and left no
+  line. The predicate now also asks for `processID == 0`; the kernel's denials still arrive, a forged one does not.
+- **A request is granted only under the plain path it opens.** A target from the hook's socket was queued as
+  written: `src/../**` passed the rule that a request never grants the whole repository and, joined to the root,
+  granted it; `tests/../../**` granted the folder above; `.secrets/x/../k` another role's key under a name the
+  queue did not show. The socket now drops a target with a `.` or `..` segment, an empty one, an absolute path or
+  a hidden character, and `grant` refuses one, reading the whole-repository rule on the path it resolves to.
+- **`--var` takes a value that names one place:** an absolute path written the one way it resolves, or a word
+  without `/` (a port). `..`, `.`, `//`, a relative path, a glob character or `$` are refused: the policy is
+  filled in again when it loads, and a `$NAME` inside a value was filled in twice.
+- What `grant` and `decline` print back (the grant, the reason) goes through the same cleaning as the queue, and
+  that cleaning also drops bidirectional, zero-width and separator characters, which change what a line shows
+  without showing themselves.
+
 ## 0.10.4 — 2026-12-01
 
 - **Runs under tartaros 0.1.0-alpha.28.** It adds per-port destinations (`HOST:PORT`) and Git over SSH through

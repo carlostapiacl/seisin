@@ -108,6 +108,14 @@ test("--var refuses a bad name, an empty value and two different values", () => 
   setVars([]);
 });
 
+test("--var takes an absolute path written the one way it resolves, or a word: never one that climbs or is filled in again", () => {
+  for (const bad of ["RUN=/x/../../Users/me/.ssh", "RUN=relative/dir", "RUN=/a//b", "RUN=/a/./b", "RUN=..", "RUN=/a/$P", "RUN=/a/**", "RUN=/a/{b,c}"])
+    assert.throws(() => setVars([bad]), /absolute and written the one way|cannot hold/, bad);
+  // What a launcher passes: its run folder and agent binary through realpath, and ports.
+  setVars(["RUN=/Users/me/.wapentake/turns/01ABC", "AGENT_BIN=/Users/me/.local/share/claude/versions/2.1.300", "MCP_PORT=60061", "TOOLS=/opt/x/"]);
+  setVars([]);
+});
+
 test("a policy with a variable still loads for whatever has no run to ask, and check says so", () => {
   const cfg = loadConfig(join(inst, "seisin.toml"), undefined, { root: repo });
   assert.deepEqual(cfg.roles.planner.reads ?? [], []);
