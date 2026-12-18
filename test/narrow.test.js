@@ -468,9 +468,12 @@ test("a write named inside the repo that a symlink takes outside it stops the ru
 test("--only takes a role's private folder away too, unless it covers it", async () => {
   const { effectiveConfig } = await import("../src/narrow.js");
   const { explain } = await import("../src/owners.js");
-  const { mkdtempSync, writeFileSync: w } = await import("node:fs");
+  const { mkdtempSync, mkdirSync: md, writeFileSync: w } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const repo = mkdtempSync(join(tmpdir(), "seisin-priv-"));
+  // On Linux a never_writes entry holds only over a folder that exists
+  // (enforcedNeverWrites): a private folder that is there is the case.
+  md(join(repo, "notes"));
   w(join(repo, "seisin.toml"), '[roles.r]\nwrites = ["src/**"]\nprivate = ["notes"]\n');
   const base = loadConfig(join(repo, "seisin.toml"), undefined, { root: repo });
   const run = effectiveConfig(base, "r", { only: ["src/api/**"], deny: [] }).config;
