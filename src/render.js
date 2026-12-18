@@ -228,6 +228,20 @@ export function renderEntry(e) {
     const mark = e.ok ? `${C.green}key resolved${C.off}` : `${C.red}key failed${C.off}`;
     return `  ${C.dim}${(e.at ?? "").slice(11, 19)}${C.off}  ${mark}  ${C.b}${e.role}${C.off} ${safe(e.key)}  ${C.dim}${e.mode}${C.off}\n`;
   }
+  // The last line a run writes, and the line written once when the hook was
+  // cut off. Neither is a verdict: said as one, they read as "allowed".
+  if (e.event === "run-end") {
+    const k = e.kernel ?? {};
+    const how = e.signal ? `killed by ${safe(String(e.signal))}` : `exit ${e.exit ?? "?"}`;
+    const lost = Number(k.dropped) > 0 ? ` · ${Number(k.dropped)} log batch(es) lost, ${Number(k.recovered) || 0} recovered` : "";
+    const capped = e.hook?.capped ? ` · hook cut off after ${Number(e.hook.lines) || 0} line(s)` : "";
+    return `  ${C.dim}${(e.at ?? "").slice(11, 19)}${C.off}  ${C.dim}run ended${C.off}  ${C.b}${e.role}${C.off} ${C.dim}${how}${lost}${capped}${C.off}\n`;
+  }
+  if (e.event === "hook-capped")
+    return `  ${C.dim}${(e.at ?? "").slice(11, 19)}${C.off}  ${C.yellow}hook capped${C.off}  ${C.b}${e.role}${C.off} ${C.dim}past ${Number(e.max) || 0} lines the rest of this run's hook was not read — the record is incomplete${C.off}\n`;
+  // An event this version does not know: named, never shown as a verdict.
+  if (e.event)
+    return `  ${C.dim}${(e.at ?? "").slice(11, 19)}${C.off}  ${C.dim}${safe(String(e.event))}${C.off}  ${C.b}${e.role ?? ""}${C.off}\n`;
   const mark =
     e.verdict === "denied" ? `${C.yellow}denied ${C.off}`
     : e.verdict === "observed" ? `${C.dim}seen   ${C.off}`

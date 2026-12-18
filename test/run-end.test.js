@@ -55,3 +55,19 @@ test("a run ends with a run-end line: its exit and what it counted", { skip: noS
   for (const k of ["attributed", "foreign", "unattributed", "dropped", "recovered"]) assert.equal(typeof last.kernel[k], "number", k);
   assert.deepEqual(last.hook, { lines: 0, capped: 0 });
 });
+
+test("seisin log shows run-end, hook-capped and an unknown event for what they are, never as allowed", async () => {
+  const { renderEntry } = await import("../src/render.js");
+  const at = "2026-12-18T06:52:03.000Z";
+  const end = renderEntry({ at, event: "run-end", role: "frontend", run: "r1", exit: 3,
+    kernel: { attributed: 1, foreign: 0, unattributed: 0, dropped: 2, recovered: 2 }, hook: { lines: 9, capped: 0 } });
+  const capped = renderEntry({ at, event: "hook-capped", role: "frontend", max: 5000 });
+  const later = renderEntry({ at, event: "something-new", role: "frontend" });
+  for (const line of [end, capped, later]) {
+    assert.doesNotMatch(line, /allowed|undefined/, line);
+  }
+  assert.match(end, /run ended.*frontend.*exit 3.*2 log batch\(es\) lost, 2 recovered/);
+  assert.match(renderEntry({ at, event: "run-end", role: "x", signal: "SIGKILL" }), /killed by SIGKILL/);
+  assert.match(capped, /hook capped.*5000 lines.*incomplete/);
+  assert.match(later, /something-new/);
+});

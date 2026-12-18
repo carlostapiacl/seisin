@@ -40,7 +40,7 @@ export function wallsCommand(config, argv = []) {
     out(`  (${selected.length - shown.length} more wall(s): seisin walls ${safe(role)} --all)\n`);
   else if (!every.length)
     out(`\n  ${C.dim}${safe(role)} has no repeated denials in the recorded runs. A path becomes a wall after ${at("--min", 2)} denials.${C.off}\n\n`);
-  else if (!all)
+  else if (!all && !shown.length)
     out(`\n  ${C.dim}${safe(role)} has no recent walls; older ones are hidden. Use seisin walls ${safe(role)} --all.${C.off}\n\n`);
   if (old && !all) out(`  (${old} older wall(s) not hit in the last ${STALE_RUNS}+ runs: seisin walls ${role} --all)\n`);
   return selected;

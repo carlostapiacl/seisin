@@ -32,6 +32,9 @@ changed rather than failing on the old spelling.
   runs and to nobody, the system log's dropped and recovered batches, and the hook's lines and capped ones.
   Those counts were not written anywhere, and a run whose tail was cut looked like one that ended
   (docs/runs.md).
+  `seisin log` shows it, and `hook-capped`, for what they are: a line with an `event` and no verdict printed as
+  `allowed … undefined`, and so would the next kind of event.
+- **`seisin walls <role>` no longer says "no recent walls"** right under the walls it just listed.
 - **What `core.hooksPath` and `core.fsmonitor` name is a control file.** The comment said git's config was
   covered; only `.git/hooks` and `.git/config` were. Measured with a real run under tartaros: in a repository
   with `core.hooksPath = .githooks` and no `.githooks`, a role that writes `**` created

@@ -434,6 +434,8 @@ test("walls from a terminal speaks to the operator, not to the agent", async () 
   assert.match(r.out, /frontend keeps hitting:/);
   assert.match(r.out, /3×\s+write backend\/src\/server\.py\s+belongs to backend/);
   assert.match(r.out, /2 of its calls went into retrying these/);
+  // The walls are listed: nothing may then say there are none.
+  assert.doesNotMatch(r.out, /has no recent walls/);
   assert.doesNotMatch(r.out, /you have|your calls|Do not retry/);
 });
 
