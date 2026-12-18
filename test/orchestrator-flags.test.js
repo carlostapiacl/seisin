@@ -164,8 +164,8 @@ test("handoff_exempt: validated, handed to tartaros only, and a role srt cannot 
     assert.throws(() => loadConfig(ok), /relative, with no "\.\." and no globs/, bad);
   }
   const s = tartarosSettings({ filesystem: { allowWrite: ["/r"] }, network: {} }, { handoffExempt: ["/r/vendor"] });
-  assert.deepEqual(s.filesystem.handoffExempt, ["/r/vendor"]);
-  assert.deepEqual(s.filesystem.allowWrite, ["/r"]);
+  assert.deepEqual(s.tartaros.trustHandoff.exempt, ["/r/vendor"]);
+  assert.deepEqual(s.filesystem, { allowWrite: ["/r"] }, "tartaros's fields stay out of sandbox-runtime's objects (alpha.36)");
   // Nothing asked, nothing added: the settings object is the same one.
   const plain = { filesystem: {}, network: {} };
   assert.equal(tartarosSettings(plain, {}), plain);
@@ -206,8 +206,8 @@ test("requests: parsed, the host must be in network, handed to tartaros only", a
     assert.throws(() => loadConfig(p), /METHODS host\[\/path\]/, bad);
   }
   const s = tartarosSettings({ filesystem: {}, network: { allowedDomains: ["api.github.com"] } }, { requests: r });
-  assert.deepEqual(s.network.requestRules, r);
-  assert.deepEqual(s.network.allowedDomains, ["api.github.com"]);
+  assert.deepEqual(s.tartaros.requestRules, r);
+  assert.deepEqual(s.network, { allowedDomains: ["api.github.com"] });
 });
 
 test("runtime.scratch: validated, written, handed to tartaros only, and a role srt cannot hold", async () => {
@@ -241,8 +241,8 @@ test("runtime.scratch: validated, written, handed to tartaros only, and a role s
   writeFileSync(ok, `[runtime]\nwrites = ["${run}"]\nscratch = ["${tmp}"]\n\n[roles.exec]\nwrites = ["**"]\n`);
   assert.throws(() => loadConfig(ok), /overlaps the runtime write/);
   const s = tartarosSettings({ filesystem: { allowWrite: ["/r", "/t"] }, network: {} }, { handoffScratch: ["/t"] });
-  assert.deepEqual(s.filesystem.handoffScratch, ["/t"]);
-  assert.equal(s.filesystem.handoffExempt, undefined);
+  assert.deepEqual(s.tartaros, { trustHandoff: { scratch: ["/t"] } });
+  assert.deepEqual(s.filesystem, { allowWrite: ["/r", "/t"] });
   // srt cannot leave a root out of its protection: the role is not handed to it.
   writeFileSync(ok, `[sandbox]\nprovider = "srt"\n\n[runtime]\nwrites = ["~/.claude"]\nscratch = ["${tmp}"]\n\n[roles.exec]\nwrites = ["**"]\n`);
   const { options } = weigh(loadConfig(ok), { filesystem: { allowWrite: [] }, network: {} },

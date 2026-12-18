@@ -9,10 +9,10 @@
  *
  *   tartaros explain --settings <file>
  *
- * reads the same file through the same code as `run` and exits 78, with the
- * reason, on a field it cannot guarantee (2 before 0.1.0-alpha.6, which keeps
- * 2 for a bad command line). seisin takes any exit but 0 as that no, so the
- * code is not read. That answer is what `unmet` returns,
+ * reads the same file through the same preflight as `run` and exits non-zero,
+ * with the reason, on a field it cannot guarantee (1 since 0.1.0-alpha.36, 78
+ * before). seisin takes any exit but 0 as that no, so the code is not read;
+ * `run` itself exits 125 on a policy it refuses. That answer is what `unmet` returns,
  * so a role tartaros cannot hold is passed over before it starts (or `seisin
  * check` says so), and the canary still checks every run that it can.
  */
@@ -135,19 +135,29 @@ export const tartarosUnmet = (bin, file, ctx) => tartarosAssess(bin, file, ctx).
  * network.allowMachRegister with sandbox-runtime's trailing `*` for a prefix
  * (tartaros 99b0117). Only when there is one: an unchanged role is handed the
  * same file as before, and srt, whose schema is strict, never sees the field.
+ *
+ * tartaros's own fields go in its own top-level `tartaros` object (0.1.0-alpha.36):
+ * `trustHandoff.exempt` (its --handoff-exempt), `trustHandoff.scratch` (its
+ * --handoff-scratch: writable roots thrown away after the run) and
+ * `requestRules` (its --allow-request: the only requests an allowed host gets).
+ * Inside `filesystem` and `network`, where they were first put, they still work
+ * with a deprecation notice, and sandbox-runtime drops them there without a
+ * word. A tartaros older than alpha.36 refuses the object in `explain`, so the
+ * role is not handed to it: fails closed, with its reason.
  */
 export function tartarosSettings(settings, { machRegister = [], handoffExempt = [], handoffScratch = [], requests = [] } = {}) {
   if (!machRegister.length && !handoffExempt.length && !handoffScratch.length && !requests.length) return settings;
   let out = settings;
   if (machRegister.length) out = { ...out, network: { ...out.network, allowMachRegister: machRegister.map((p) => `${p}*`) } };
-  // tartaros's own field (its --handoff-exempt), absolute: srt never sees it.
-  if (handoffExempt.length) out = { ...out, filesystem: { ...out.filesystem, handoffExempt } };
-  // tartaros's own field (its --handoff-scratch, 0.1.0-alpha.26): writable roots
-  // thrown away after the run. An older tartaros refuses the field in `explain`,
-  // so the role is not handed to it: fails closed, with its reason.
-  if (handoffScratch.length) out = { ...out, filesystem: { ...out.filesystem, handoffScratch } };
-  // tartaros's own field (its --allow-request): the only requests an allowed host gets.
-  if (requests.length) out = { ...out, network: { ...out.network, requestRules: requests } };
+  const trustHandoff = {
+    ...(handoffExempt.length ? { exempt: handoffExempt } : {}),
+    ...(handoffScratch.length ? { scratch: handoffScratch } : {}),
+  };
+  const own = {
+    ...(Object.keys(trustHandoff).length ? { trustHandoff } : {}),
+    ...(requests.length ? { requestRules: requests } : {}),
+  };
+  if (Object.keys(own).length) out = { ...out, tartaros: own };
   return out;
 }
 
@@ -164,12 +174,11 @@ export const tartaros = {
   masks: () => null,
   adapt: tartarosSettings,
   machRegister: true,
-  // Takes filesystem.handoffExempt (tartaros 0.1.0-alpha.18): a folder left out of
-  // its trust-handoff protection.
+  // Takes tartaros.trustHandoff.exempt: a folder left out of its trust-handoff protection.
   handoffExempt: true,
-  // Takes filesystem.handoffScratch (0.1.0-alpha.26): a writable root left out whole.
+  // Takes tartaros.trustHandoff.scratch: a writable root left out whole.
   handoffScratch: true,
-  // Takes network.requestRules (0.1.0-alpha.18): methods and paths per host.
+  // Takes tartaros.requestRules: methods and paths per host.
   requestRules: true,
   assess: (_settings, { bin, file, platform } = {}) => tartarosAssess(bin, file, { platform }),
   unmet: (_settings, { bin, file, platform } = {}) => tartarosUnmet(bin, file, { platform }),

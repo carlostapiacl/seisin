@@ -64,6 +64,14 @@ changed rather than failing on the old spelling.
 - What `grant` and `decline` print back (the grant, the reason) goes through the same cleaning as the queue, and
   that cleaning also drops bidirectional, zero-width and separator characters, which change what a line shows
   without showing themselves.
+- **Runs under tartaros 0.1.0-alpha.37** (from alpha.28). On the way: `.git/commondir` and `.git/config.worktree`
+  join the trust-handoff set (alpha.32), runs start faster (alpha.34 and 35), `explain` and `run` refuse the same
+  policies (alpha.36), and on macOS the agent can no longer read its run's Seatbelt profile (alpha.37).
+  `handoff_exempt`, `[runtime] scratch` and `requests` now reach tartaros in its own `tartaros` object
+  (`trustHandoff.exempt`, `trustHandoff.scratch`, `requestRules`) instead of inside `filesystem` and `network`,
+  where alpha.36 reads them with a deprecation notice. A tartaros older than alpha.36 refuses that object, so a
+  role that uses one of them is not handed to it: the run does not start, and `seisin check` says why. tartaros's
+  new exit codes (125 for its own refusal, 1 from `explain`) change nothing: seisin reads any non-zero as no.
 
 ## 0.10.4 — 2026-12-01
 
