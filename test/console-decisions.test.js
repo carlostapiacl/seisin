@@ -327,9 +327,14 @@ test("the poll carries no settings; one role's are served on demand, with the to
 test("an unchanged state answers 304 to its own tag, and a change is a new tag", async (t) => {
   const { get, q } = await console_(t);
   const first = await get("/api/state");
-  const tag = first.headers.get("etag");
+  let tag = first.headers.get("etag");
   assert.ok(tag);
-  assert.equal((await get("/api/state", { "if-none-match": tag })).status, 304);
+  // The tag carries the minute (the disk around the policy is re-read once a
+  // minute): two reads on either side of one differ for that alone. Two minutes
+  // cannot turn between the next two reads, so the second answer is the test.
+  let again = await get("/api/state", { "if-none-match": tag });
+  if (again.status === 200) { tag = again.headers.get("etag"); again = await get("/api/state", { "if-none-match": tag }); }
+  assert.equal(again.status, 304);
   record(q, { role: "backend", action: "write", target: "src/web/x.ts", owners: ["frontend"] });
   const next = await get("/api/state", { "if-none-match": tag });
   assert.equal(next.status, 200);
