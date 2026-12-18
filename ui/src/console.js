@@ -1708,7 +1708,7 @@
     var body = runs.slice(0, SHOWN).map(function(r){
       var w = when(r.started_at || "");
       var open = !!OPEN_RUNS[r.id];
-      return '<tr class="run' + (open ? " open" : "") + '" data-run="' + escA(r.id) + '"><td><code>' + esc(shortId(r.run_id || r.id)) + '</code></td><td title="' + escA(w.title || "") + '">' + esc(w.text || "") +
+      return '<tr class="run' + (open ? " open" : "") + '" data-run="' + escA(r.id) + '" tabindex="0" aria-expanded="' + open + '"><td><code>' + esc(shortId(r.run_id || r.id)) + '</code></td><td title="' + escA(w.title || "") + '">' + esc(w.text || "") +
         "</td><td>" + esc(r.team || "") + "</td><td>" + esc(r.work_item || "") + "</td><td>" + esc(r.role || "") + "</td><td>" + esc(r.status || "") + "</td><td>" +
         outcomeTag(r.outcome, r.incomplete) + "</td><td class=num>" + needsOf(r) + "</td><td class=num>" + workingOf(r) + "</td></tr>" +
         (open ? '<tr class="tl"><td colspan="9" id="tl-' + escA(r.id) + '">' + (TIMELINES[r.id + "|" + ROLE] ? timelineHtml(TIMELINES[r.id + "|" + ROLE]) : "Reading…") + "</td></tr>" : "");
@@ -1722,6 +1722,10 @@
     m.textContent = "Showing the newest " + SHOWN + " of " + runs.length + ": narrow the window or the filters for the rest.";
     document.querySelectorAll("#rl-runs tr.run").forEach(function(tr){
       tr.onclick = function(){ toggleRun(tr.dataset.run, v); };
+      // A row that opens on a click opens from the keyboard too.
+      tr.onkeydown = function(e){
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleRun(tr.dataset.run, v).then(function(){ focusRun(tr.dataset.run); }); }
+      };
     });
   }
   function shortId(id){ return id.length > 14 ? id.slice(0, 6) + "…" + id.slice(-6) : id; }
@@ -1954,6 +1958,8 @@
     });
     document.getElementById("v-title").textContent = v.title;
     document.getElementById("v-sub").textContent = v.sub;
+    // The tab, the history and a screen reader say which view this is, not only "seisin console".
+    document.title = (v.title ? v.title + " · " : "") + "seisin console";
     // Full cards on the landing view; a strip elsewhere.
     document.getElementById("nav-all").classList.toggle("on", route === "runs");
     document.getElementById("nav-att").classList.toggle("on", route === "overview");
@@ -2011,9 +2017,22 @@
   /** Runs a link asked to open (#role/<name>/run/<id>) whose timeline is not read yet. */
   function openPending(v){
     if (route() !== "role") return;
+    var first = null;
     Object.keys(OPEN_RUNS).forEach(function(id){
-      if (OPEN_RUNS[id] && !TIMELINES[id + "|" + ROLE]) { OPEN_RUNS[id] = false; toggleRun(id, v); }
+      if (!OPEN_RUNS[id] || TIMELINES[id + "|" + ROLE]) return;
+      OPEN_RUNS[id] = false;
+      var done = toggleRun(id, v);
+      // A run opened from Runs or a link is the reason the page was opened: it was
+      // left two screens down, under the role's header, with nothing saying where.
+      // Again once its timeline is in, since what is drawn above it moves it.
+      if (!first) { first = id; focusRun(id, true); done.then(function(){ focusRun(id, true); }); }
     });
+  }
+  function focusRun(id, scroll){
+    var tr = document.querySelector('#rl-runs tr.run[data-run="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
+    if (!tr) return;
+    if (scroll) tr.scrollIntoView({ block: "start" });
+    tr.focus({ preventScroll: true });
   }
   show(route());
 

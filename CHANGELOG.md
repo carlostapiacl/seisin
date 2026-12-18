@@ -10,6 +10,18 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+- **A run opened from Runs, or from a link to it, is put in view.** It was opened two screens down, under the
+  role's header, with nothing saying where. The rows of a role's runs open from the keyboard (Enter or Space)
+  as they do on a click, and say whether they are open.
+- **The tab says which view it is** (`Runs · seisin console`, `backend · seisin console`), not only `seisin
+  console`: the history, the bookmarks and a screen reader can tell them apart.
+- **The console's server sends `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff` and
+  `Referrer-Policy: no-referrer`** with every answer. The page carries Grant and Decline; nothing else may frame it.
+- **What seisin writes to stderr carries no escape codes when stderr is not a terminal.** The colour was decided
+  on stdout, and `seisin run x -- agent 2> run.log` filled the log with them.
+- **`tcp:<ephemeral>` names its likeliest cause first:** a launcher's own probe that it did not declare with
+  `--expect-denied`. In the pilot that is what 180 of 200 runs carried, and the line blamed seisin's old canary.
+
 ## 0.10.5 — 2026-12-18
 
 - **Only the kernel's denials are read from the system log.** The watcher and its recovery asked `log` for

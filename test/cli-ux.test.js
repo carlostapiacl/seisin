@@ -473,3 +473,13 @@ test("run: a repo inside scratch is said when it runs, and one outside is not", 
   assert.match(r.err, /every role can write the whole repo: it lives inside /);
   assert.doesNotMatch(sh(demo("ux-outscratch-"), "run", "qa", "--", "sh", "-c", "true").err, /every role can write the whole repo/);
 });
+
+test("what seisin prints to a stderr nobody watches carries no escape codes", () => {
+  // stdout may be a terminal while stderr goes to a file (`seisin run x -- agent 2> run.log`):
+  // the colour is decided per stream, so a painted line reaches the file plain.
+  const src = new URL("../src/render.js", import.meta.url).href;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `const m = await import(${JSON.stringify(src)}); m.err("\\x1b[33mseisin: 1 denial\\x1b[0m\\n");`],
+  { encoding: "utf8", env: { ...process.env, NO_COLOR: "" } });
+  assert.equal(r.stderr, "seisin: 1 denial\n");
+});

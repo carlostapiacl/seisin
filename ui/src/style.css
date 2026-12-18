@@ -165,7 +165,7 @@ td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:var(--hover)}
 tbody tr.on td{background:var(--active)}
-td.role{font-weight:500;white-space:nowrap;width:132px;cursor:pointer}
+td.role{font-weight:500;white-space:nowrap;width:132px}
 td.role i{font-style:normal;margin-right:8px;font-size:11px;color:var(--dim)}
 tr.g td.role i{color:var(--green)} tr.a td.role i{color:var(--amber)}
 td.num{text-align:right;font-variant-numeric:tabular-nums;width:70px}

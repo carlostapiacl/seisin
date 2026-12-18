@@ -431,8 +431,9 @@ export function sameAcrossRuns(target, id) {
  * in 2,165 runs of 2,302. Summed across runs as one.
  */
 const EPHEMERAL = "tcp:<ephemeral>";
-const EPHEMERAL_WHY = "ports the system hands out (32768 and up), a different one in each run: seisin's own canary " +
-  "probe in runs from before it was marked expected (0.9.0), or a server the run started itself";
+const EPHEMERAL_WHY = "ports the system hands out (32768 and up), a different one in each run: most often a launcher's " +
+  "own probe that it did not declare with --expect-denied, seisin's canary in runs from before 0.9.0, or a server the " +
+  "run started itself";
 function acrossKey(target, id) {
   const m = /^tcp:(\d{1,5})$/.exec(String(target));
   if (m && Number(m[1]) >= 32768) return EPHEMERAL;
