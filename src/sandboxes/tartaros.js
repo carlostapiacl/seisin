@@ -16,7 +16,7 @@
  * so a role tartaros cannot hold is passed over before it starts (or `seisin
  * check` says so), and the canary still checks every run that it can.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, dirname, delimiter } from "node:path";
@@ -36,15 +36,50 @@ export const TARTAROS_PACKAGE = "@carlostapiacl/tartaros";
  * npm nested it under the main package (a global install, measured) or hoisted
  * it. A platform without a binary, or `--omit=optional`, falls through to PATH.
  */
-export function resolveTartaros({ from = HERE, path = process.env.PATH } = {}) {
+export function resolveTartaros({ from = HERE, path = process.env.PATH, minimum = PINNED } = {}) {
   const pinned = dependencyTartaros(from);
   if (pinned) return pinned;
   for (const dir of (path ?? "").split(delimiter)) {
     if (!dir) continue;
     const candidate = join(dir, "tartaros");
-    if (existsSync(candidate)) return candidate;
+    // One on PATH only if it is at least the version seisin depends on: one
+    // built long ago and left there answers `explain` for the fields it knows,
+    // and the fixes it lacks are not fields it could refuse.
+    if (existsSync(candidate) && atLeast(versionOf(candidate), minimum)) return candidate;
   }
   return null;
+}
+
+/** The tartaros version seisin's package.json depends on, or null. */
+export const PINNED = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(join(HERE, "..", "..", "package.json"), "utf8"));
+    return pkg.dependencies?.[TARTAROS_PACKAGE] ?? null;
+  } catch { return null; }
+})();
+
+/** `tartaros 0.1.0-alpha.37 (macos/seatbelt)` → [0, 1, 0, 37]; a release without `-alpha` sorts after every alpha. */
+export function parseVersion(text) {
+  const m = /(\d+)\.(\d+)\.(\d+)(?:-alpha\.(\d+))?/.exec(String(text ?? ""));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? Infinity : Number(m[4])] : null;
+}
+
+export function atLeast(version, minimum) {
+  const want = parseVersion(minimum);
+  if (!want) return true;
+  const have = parseVersion(version);
+  if (!have) return false;
+  for (let i = 0; i < 4; i++) if (have[i] !== want[i]) return have[i] > want[i];
+  return true;
+}
+
+const versions = new Map();
+function versionOf(bin) {
+  if (!versions.has(bin)) {
+    const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 5000 });
+    versions.set(bin, r.status === 0 ? `${r.stdout ?? ""}`.trim() : null);
+  }
+  return versions.get(bin);
 }
 
 /** The binary of the tartaros package that resolves from `from`, or null. */
@@ -129,7 +164,7 @@ export function tartarosSettings(settings, { machRegister = [], handoffExempt = 
 export const tartaros = {
   name: "tartaros",
   locate: (options) => resolveTartaros(options),
-  missing: () => `tartaros not found: neither ${TARTAROS_PACKAGE}, which installs with seisin (it has no binary for ${process.platform}-${process.arch}), nor tartaros on PATH.`,
+  missing: () => `tartaros not found: neither ${TARTAROS_PACKAGE}, which installs with seisin (it has no binary for ${process.platform}-${process.arch}), nor tartaros ${PINNED ?? ""} or later on PATH.`,
   // Its trust-handoff set holds the editors' folders (`.vscode`, `.idea`) at any
   // depth, whatever the settings say: a role given them cannot edit them here.
   keepsControlFiles: ["ide"],

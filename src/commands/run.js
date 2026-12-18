@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { finished } from "node:stream/promises";
 import { constants as osConstants } from "node:os";
-import { mkdirSync, writeFileSync, existsSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync, statSync, lstatSync } from "node:fs";
 import { join, dirname, delimiter, resolve } from "node:path";
 import { settingsFor, roleHome, loopbackVia } from "../srt-settings.js";
 import { buildEnv } from "../env.js";
@@ -88,6 +88,49 @@ export function brokerDenials(file) {
   return [...by.values()];
 }
 
+/**
+ * A write written inside the repository has to stay inside it.
+ *
+ * `writes = ["docs/**"]` or `--only docs/**` names a folder of the repo, but
+ * the sandbox is handed the path it resolves to: when `docs` is a symlink —
+ * one a role that writes the repo can leave behind for the next run — the
+ * run could write, and in `read = "territory"` read, wherever it points.
+ * Measured with a toy repo: `docs -> <outside>` and `--only docs/**` put the
+ * outside folder in the settings, and nothing said so. An entry that climbs on
+ * purpose (`../shared/**`) is the policy's own choice and is left alone; one
+ * that does not, and resolves outside the root, stops the run before anything
+ * starts.
+ */
+export function refuseEscapingWrites(config, role) {
+  const r = config.roles[role];
+  if (!r || !Array.isArray(r.writes)) return;
+  const root = realOrSelf(config.root);
+  const inside = (p) => p === root || p.startsWith(root.endsWith("/") ? root : root + "/");
+  for (const g of r.writes) {
+    if (typeof g !== "string" || g.startsWith("../") || g === "..") continue;
+    const cut = g.search(/[*?[\]{}]/);
+    const literal = (cut === -1 ? g : g.slice(0, cut)).replace(/\/+$/, "");
+    if (!literal) continue;
+    const real = realAncestor(join(config.root, literal));
+    if (!inside(real))
+      throw new Error(
+        `role "${role}" writes ${g}, which resolves to ${real}, outside the repository (a symlink on the way). ` +
+        `The run does not start: remove the link, or name the outside path in the policy as "../…" if it is meant.`);
+  }
+  // The same for a folder left out of the trust-handoff protection: a link
+  // there (a role that writes the repo can leave one) would exempt where it
+  // points, not the folder the policy names.
+  for (const p of handoffExemptOf(config, role)) {
+    let link = false;
+    try { link = lstatSync(p).isSymbolicLink(); } catch {}
+    const real = realAncestor(p);
+    if (link || !inside(real))
+      throw new Error(
+        `role "${role}" has handoff_exempt ${p}, which is ${link ? "a symlink" : `resolved to ${real}`}: an exemption ` +
+        `covers the folder the policy names, not where a link points. The run does not start: remove the link.`);
+  }
+}
+
 export async function run(config, argv) {
   const { role, mine, cmd } = splitRunArgv(argv);
   if (!role || cmd.length === 0) throw new Error("usage: seisin run <role> -- <command...>");
@@ -97,6 +140,7 @@ export async function run(config, argv) {
   const ceiling = config;
   const held = effectiveConfig(config, role, { ...narrowingOf(mine), observe: mine.includes("--observe") });
   config = held.config;
+  refuseEscapingWrites(config, role);
   /**
    * `--only` promises all this run may write, and scratch is written around it.
    *
@@ -747,6 +791,21 @@ async function finishRun({
   for (const d of brokerDenials(brokerLog))
     append(logPath(config.root), { role, run: runLabel, ...trace, tool: "broker", source: sandbox.name, action: "connect",
       kind: "network", target: d.target, verdict: "denied", owners: [], reason: d.reason, times: d.times });
+  // The last line of the run: what it counted, so a reader can tell a run
+  // that ended from one whose tail is missing (a log cut short, or a seisin
+  // killed before it got here), and see the denials that left no line of
+  // their own — another run's, unattributed, or past the hook's cap. A
+  // launcher that keeps this line's hash outside the state dir can tell, later,
+  // that nothing after it was cut (docs/log.md).
+  {
+    const d = denials.stats ?? {};
+    const h = take.stats ?? {};
+    append(logPath(config.root), { event: "run-end", role, run: runLabel, ...trace,
+      exit: code ?? null, ...(signal ? { signal } : {}),
+      kernel: { attributed: d.attributed ?? 0, foreign: d.foreign ?? 0, unattributed: d.unattributed ?? 0,
+        dropped: d.dropped ?? 0, recovered: d.recovered ?? 0 },
+      hook: { lines: h.hookLines ?? 0, capped: h.hookCapped ?? 0 } });
+  }
   // The run made this directory, so the run removes it.
   cleanup();
 

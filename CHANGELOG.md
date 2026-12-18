@@ -10,6 +10,60 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+- **Only the kernel's denials are read from the system log.** The watcher and its recovery asked `log` for
+  every message ending in `_SBX`, from any process. Measured under tartaros 0.1.0-alpha.37: a role's own
+  `logger "Sandbox: … deny(1) … CMD64_…_END_x_SBX"` reached the stream, and a line naming the run's command
+  taught attribution a false suffix, after which the run's real denials counted as another run's and left no
+  line. The predicate now also asks for `processID == 0`; the kernel's denials still arrive, a forged one does not.
+- **A request is granted only under the plain path it opens.** A target from the hook's socket was queued as
+  written: `src/../**` passed the rule that a request never grants the whole repository and, joined to the root,
+  granted it; `tests/../../**` granted the folder above; `.secrets/x/../k` another role's key under a name the
+  queue did not show. The socket now drops a target with a `.` or `..` segment, an empty one, an absolute path or
+  a hidden character, and `grant` refuses one, reading the whole-repository rule on the path it resolves to.
+- **`--var` takes a value that names one place:** an absolute path written the one way it resolves, or a word
+  without `/` (a port). `..`, `.`, `//`, a relative path, a glob character or `$` are refused: the policy is
+  filled in again when it loads, and a `$NAME` inside a value was filled in twice.
+- **A run cannot rotate its own evidence out of the log.** Every line the hook's socket received was appended,
+  as many as came; at 8 MiB a segment the log keeps six, so ~27,000 lines sent in a loop pushed the run's own
+  kernel denials out, and `log verify` read the pruned start as intact. One run now sends at most
+  `SEISIN_HOOK_MAX` lines (5,000); past that nothing is written or queued, `hook-capped` says so once, and the
+  run reads *record incomplete*.
+- **Every run ends with a `run-end` line**: its exit and signal, the kernel denials attributed to it, to other
+  runs and to nobody, the system log's dropped and recovered batches, and the hook's lines and capped ones.
+  Those counts were not written anywhere, and a run whose tail was cut looked like one that ended
+  (docs/runs.md).
+  `seisin log` shows it, and `hook-capped`, for what they are: a line with an `event` and no verdict printed as
+  `allowed … undefined`, and so would the next kind of event.
+- **`seisin walls <role>` no longer says "no recent walls"** right under the walls it just listed.
+- **What `core.hooksPath` and `core.fsmonitor` name is a control file.** The comment said git's config was
+  covered; only `.git/hooks` and `.git/config` were. Measured with a real run under tartaros: in a repository
+  with `core.hooksPath = .githooks` and no `.githooks`, a role that writes `**` created
+  `.githooks/pre-commit`, which the next commit outside ran. That folder (husky's `.husky/_` included) and an
+  fsmonitor program inside the territory are now denied, existing or not on macOS, and read from a worktree's
+  common config too.
+- **What configures the sandbox's launcher never crosses into the role's environment, named or not:**
+  `TARTAROS_*`, `DYLD_*`, `LD_PRELOAD`, `LD_AUDIT`. The same environment starts tartaros outside the sandbox
+  (`--inherit-env`). `NODE_OPTIONS` and `LD_LIBRARY_PATH` still cross when named.
+- **A write named inside the repository that a symlink takes outside it stops the run.** `writes = ["docs/**"]`
+  or `--only docs/**` with `docs` a link (one a role that writes the repo can leave for the next run) handed
+  the sandbox the folder it points to. tartaros 0.1.0-alpha.37 already refuses such a writable root; seisin now
+  says so before any sandbox, for srt too. A `handoff_exempt` folder that is a link, or resolves outside the
+  repository, stops the run the same way. An entry that climbs on purpose (`../shared/**`) is unchanged.
+- **On macOS a request is granted only as the disk spells it.** APFS does not tell `Secret/a` from `secret/a`,
+  and the checks a grant passes did: a request for `Secret/a` read as unowned and was not refused as another
+  role's private folder. A request from the hook is queued in the disk's spelling, and `grant` refuses one that
+  differs from it.
+- **A tartaros on PATH is used only if it is at least the version seisin depends on.** The pinned package is
+  still found first; one built long ago and left on PATH was used without a look at its version.
+- **`--only` takes a role's `private` folders away too**, unless it names them: `--only src/api/**` left
+  `notes/` writable. They stay the role's to read and nobody else's.
+- **A grant's provenance comment names the run that last asked for it** (`· run <id>`): a policy many runs
+  share said only the date and the count.
+- **`~/.npm/_logs` is not denied where the policy already gives the role the folder around it.** A launcher
+  that runs each agent with a home of its own had every npm log in it refused.
+- What `grant` and `decline` print back (the grant, the reason) goes through the same cleaning as the queue, and
+  that cleaning also drops bidirectional, zero-width and separator characters, which change what a line shows
+  without showing themselves.
 - **Runs under tartaros 0.1.0-alpha.37** (from alpha.28). On the way: `.git/commondir` and `.git/config.worktree`
   join the trust-handoff set (alpha.32), runs start faster (alpha.34 and 35), `explain` and `run` refuse the same
   policies (alpha.36), and on macOS the agent can no longer read its run's Seatbelt profile (alpha.37).

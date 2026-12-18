@@ -68,7 +68,9 @@ export function coveredBy(glob, ceiling) {
 
 /** The run's writes: what `--only` names, each of it inside what the role has. */
 function narrowWrites(parsedRole, role, only) {
-  const ceiling = Array.isArray(parsedRole.writes) ? parsedRole.writes : [];
+  // A private folder is the role's to write as well (config.js adds it to writes).
+  const ceiling = [...(Array.isArray(parsedRole.writes) ? parsedRole.writes : []),
+    ...(Array.isArray(parsedRole.private) ? parsedRole.private.map((d) => `${String(d).replace(/\/+$/, "")}/**`) : [])];
   const names = only.map((g) => clean(g, "--only"));
   for (const g of names)
     if (!ceiling.some((c) => coveredBy(g, c)))
@@ -79,6 +81,17 @@ function narrowWrites(parsedRole, role, only) {
   // of them per path, and Seatbelt refuses a profile past its size.
   const unique = [...new Set(names)];
   parsedRole.writes = unique.filter((g) => !unique.some((other) => other !== g && coveredBy(g, other)));
+  // A private folder is part of the role's writes as well (config.js), added
+  // back when the run's policy loads: `--only src/api/**` left `notes/`
+  // writable. What `--only` does not cover is subtracted, as `--deny` does —
+  // the folder stays the role's to read and nobody else's.
+  const priv = Array.isArray(parsedRole.private) ? parsedRole.private : [];
+  const left = priv.map((d) => String(d).replace(/\/+$/, ""))
+    .filter((d) => !parsedRole.writes.some((g) => coveredBy(d, g) || coveredBy(`${d}/**`, g)));
+  if (left.length) {
+    const never = Array.isArray(parsedRole.never_writes) ? parsedRole.never_writes : [];
+    parsedRole.never_writes = [...new Set([...never, ...left.map((d) => `${d}/**`)])];
+  }
 }
 
 /**

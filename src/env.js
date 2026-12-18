@@ -105,6 +105,9 @@ export const DEFAULTS = {
  */
 const NEVER = /(^|_)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|SESSION|COOKIE|PRIVATE)(_|$)/i;
 
+/** Names that configure the sandbox's launcher or inject code into it: never passed, named or not (buildEnv). */
+export const LAUNCHER = /^(TARTAROS_|DYLD_)|^LD_(PRELOAD|AUDIT)$/;
+
 /**
  * (env, dropped) — the child's environment, and the names left behind.
  *
@@ -126,6 +129,11 @@ export function buildEnv(parent, role, extra = []) {
     // Not even when named: whoever can read the notify URL can send the person
     // a fake "grant #3". Only the parent uses it (notify.js).
     if (name === "SEISIN_NOTIFY_URL") { dropped.push(name); continue; }
+    // Not even when named: this environment also starts the sandbox's own
+    // launcher, outside the sandbox (tartaros takes it with --inherit-env), so
+    // a name that configures that launcher or what the loader injects into it
+    // would let a policy line change the enforcer rather than the role.
+    if (LAUNCHER.test(name)) { dropped.push(name); continue; }
     env[name] = value;
   }
   // A trust store the parent chose is a decision about who to trust, not an

@@ -99,6 +99,7 @@ function fakeTartaros() {
   const dir = scratch("seisin-fake-tt-");
   const asked = join(dir, "asked");
   writeFileSync(join(dir, "tartaros"), `#!/bin/sh
+[ "$1" = "--version" ] && { echo "tartaros 99.0.0 (stand-in)"; exit 0; }
 verb="$1"; shift
 while [ "$1" != "--settings" ]; do shift; done
 file="$2"; shift 2
@@ -183,6 +184,12 @@ test("the pinned tartaros package is found before one on PATH, and PATH is the f
   assert.equal(dependencyTartaros(bare), null);
   assert.equal(resolveTartaros({ from: bare, path: tt.dir }), join(tt.dir, "tartaros"));
   assert.equal(resolveTartaros({ from: bare, path: "/nonexistent" }), null);
+  // One on PATH older than what seisin depends on is passed over: fails closed.
+  const old = scratch("seisin-tt-old-");
+  writeFileSync(join(old, "tartaros"), "#!/bin/sh\necho 'tartaros 0.1.0-alpha.18 (macos/seatbelt)'\n");
+  chmodSync(join(old, "tartaros"), 0o755);
+  assert.equal(resolveTartaros({ from: bare, path: old, minimum: "0.1.0-alpha.37" }), null);
+  assert.equal(resolveTartaros({ from: bare, path: `${old}:${tt.dir}`, minimum: "0.1.0-alpha.37" }), join(tt.dir, "tartaros"));
   // A package whose binary is missing (an optional platform package left out) is not found.
   const broken = scratch("seisin-tt-nobin-");
   const bpkg = join(broken, "node_modules", "@carlostapiacl", "tartaros");

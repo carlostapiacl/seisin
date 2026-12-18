@@ -108,6 +108,14 @@ test("--var refuses a bad name, an empty value and two different values", () => 
   setVars([]);
 });
 
+test("--var takes an absolute path written the one way it resolves, or a word: never one that climbs or is filled in again", () => {
+  for (const bad of ["RUN=/x/../../Users/me/.ssh", "RUN=relative/dir", "RUN=/a//b", "RUN=/a/./b", "RUN=..", "RUN=/a/$P", "RUN=/a/**", "RUN=/a/{b,c}"])
+    assert.throws(() => setVars([bad]), /absolute and written the one way|cannot hold/, bad);
+  // What a launcher passes: its run folder and agent binary through realpath, and ports.
+  setVars(["RUN=/Users/me/.wapentake/turns/01ABC", "AGENT_BIN=/Users/me/.local/share/claude/versions/2.1.300", "MCP_PORT=60061", "TOOLS=/opt/x/"]);
+  setVars([]);
+});
+
 test("a policy with a variable still loads for whatever has no run to ask, and check says so", () => {
   const cfg = loadConfig(join(inst, "seisin.toml"), undefined, { root: repo });
   assert.deepEqual(cfg.roles.planner.reads ?? [], []);
@@ -431,4 +439,46 @@ test("--only gets past that check once the runtime leaves the repo out of scratc
   const r = spawnSync(process.execPath, [CLI, "run", "dev", "--only", "src/**", "--", "/usr/bin/true"],
     { cwd: dir, encoding: "utf8", input: "", env: (({ SEISIN_STATE_DIR, SEISIN_SPOOL, ...e }) => e)(process.env) });
   assert.doesNotMatch(r.stderr, /--only cannot hold here/);
+});
+
+test("a write named inside the repo that a symlink takes outside it stops the run", async () => {
+  const { refuseEscapingWrites } = await import("../src/commands/run.js");
+  const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync: w } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const repo = mkdtempSync(join(tmpdir(), "seisin-esc-"));
+  const outside = mkdtempSync(join(tmpdir(), "seisin-out-"));
+  mkdirSync(join(repo, "src"));
+  // What a role that writes the repo can leave for the next run.
+  symlinkSync(outside, join(repo, "docs"));
+  const cfg = (writes) => ({ root: repo, roles: { r: { name: "r", writes } } });
+  assert.throws(() => refuseEscapingWrites(cfg(["docs/**"]), "r"), /outside the repository/);
+  assert.throws(() => refuseEscapingWrites(cfg(["docs/a.md"]), "r"), /outside the repository/);
+  // Inside, `**`, and an entry that climbs on purpose: left alone.
+  for (const writes of [["src/**"], ["**"], ["../shared/**"], ["new/not-there/**"]])
+    assert.doesNotThrow(() => refuseEscapingWrites(cfg(writes), "r"), writes.join());
+  // A folder left out of trust-handoff protection that is a link.
+  symlinkSync(outside, join(repo, "vendor"));
+  const exempt = { root: repo, roles: { r: { name: "r", writes: ["**"], handoffExempt: ["vendor"] } } };
+  assert.throws(() => refuseEscapingWrites(exempt, "r"), /handoff_exempt .* a symlink/);
+  mkdirSync(join(repo, "lib"));
+  assert.doesNotThrow(() => refuseEscapingWrites({ root: repo, roles: { r: { name: "r", writes: ["**"], handoffExempt: ["lib"] } } }, "r"));
+  w(join(repo, "seisin.toml"), "");
+});
+
+test("--only takes a role's private folder away too, unless it covers it", async () => {
+  const { effectiveConfig } = await import("../src/narrow.js");
+  const { explain } = await import("../src/owners.js");
+  const { mkdtempSync, mkdirSync: md, writeFileSync: w } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const repo = mkdtempSync(join(tmpdir(), "seisin-priv-"));
+  // On Linux a never_writes entry holds only over a folder that exists
+  // (enforcedNeverWrites): a private folder that is there is the case.
+  md(join(repo, "notes"));
+  w(join(repo, "seisin.toml"), '[roles.r]\nwrites = ["src/**"]\nprivate = ["notes"]\n');
+  const base = loadConfig(join(repo, "seisin.toml"), undefined, { root: repo });
+  const run = effectiveConfig(base, "r", { only: ["src/api/**"], deny: [] }).config;
+  assert.equal(explain(run, "r", "write", "notes/a.md").allowed, false, "notes/ is not this run's to write");
+  assert.equal(explain(run, "r", "write", "src/api/x.ts").allowed, true);
+  const kept = effectiveConfig(base, "r", { only: ["src/api/**", "notes/**"], deny: [] }).config;
+  assert.equal(explain(kept, "r", "write", "notes/a.md").allowed, true, "named by --only, it stays");
 });

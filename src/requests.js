@@ -32,8 +32,10 @@ import { decideHandoff, chainOf, isKeyRequest } from "./handoff.js";
 import { protectedBy } from "./surface.js";
 import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, posix } from "node:path";
 import { tomlString } from "./layout.js";
+import { realOrSelf } from "./grants.js";
+import { realAncestor } from "./paths.js";
 import { defaultStateDir, stateDir } from "./state.js";
 import { send } from "./spool.js";
 import { trimEnd } from "./lines.js";
@@ -195,9 +197,12 @@ export function queueData(queue) {
  * from the decision the parent checked before starting it — never from
  * anything the sandbox sent. A line without one starts a chain of its own.
  */
-export function record(file, { role, action, target, owners, chain = null }) {
+export function record(file, { role, action, target, owners, chain = null, run = null }) {
   return write(file, {
     kind: "asked", key: keyOf({ role, action, target }), role, action, target, owners: owners ?? [],
+    // Which run asked: a grant lands in a policy many runs share, and its
+    // provenance comment names the run that last asked for it.
+    ...(typeof run === "string" && run ? { run: run.slice(0, 128) } : {}),
     ...(chain && { chain: { id: chain.id, depth: chain.depth, visited: chain.visited } }),
   });
 }
@@ -400,11 +405,12 @@ function reduce(entries) {
         keepChain(seen, e);
         continue;
       }
-      if (seen) { seen.times++; seen.last = e.at; keepChain(seen, e); continue; }
+      if (seen) { seen.times++; seen.last = e.at; if (e.run) seen.run = e.run; keepChain(seen, e); continue; }
       const fresh = {
         key: e.key, role: e.role, action: e.action, target: e.target,
         owners: e.owners ?? [], grant: grantFor(e),
         times: 1, first: e.at, last: e.at, state: "pending", reason: "",
+        ...(e.run ? { run: e.run } : {}),
       };
       keepChain(fresh, e);
       byKey.set(e.key, fresh);
@@ -631,6 +637,43 @@ export function markStale(queue, entries, { runs = STALE_RUNS, gapMs = RUN_GAP_M
 }
 
 /**
+ * `target` as the disk spells it, relative to the root, or null when that is
+ * not inside the root. APFS does not tell `Secret/a` from `secret/a`, and the
+ * questions a grant is checked against (whose private folder, which owner) did:
+ * a request for `Secret/a` read as unowned and was not refused as `dev`'s
+ * private folder, while the kernel would have opened `secret/`. What exists of
+ * the path is read back in its own case (realpath); what does not stays as
+ * written.
+ */
+export function diskSpelling(config, target) {
+  const root = realOrSelf(config.root);
+  const real = realAncestor(join(config.root, String(target)));
+  if (real === root) return ".";
+  if (!real.startsWith(root.endsWith("/") ? root : root + "/")) return null;
+  return real.slice(root.length + (root.endsWith("/") ? 0 : 1));
+}
+
+/**
+ * A path as a request may name it: relative to the root, one way to write it.
+ *
+ * A request from the hook's socket carries the target the process inside the
+ * sandbox wrote. `src/../**` passed the rule below as text and then, joined to
+ * the root, granted the root itself; `tests/../../**` granted the folder above
+ * it, and `.secrets/x/../stripe.txt` another role's key under a name the queue
+ * did not say. So the target has to be the path it resolves to: no `.` or `..`
+ * segment, no empty one, not absolute, and nothing a terminal would not show
+ * (control, bidirectional and zero-width characters). A kernel denial is
+ * already written that way; a sibling directory a person put in the policy by
+ * hand (`../shared/**`) is the policy's own choice, and not a request's.
+ */
+export function plainTarget(target) {
+  const t = String(target ?? "");
+  if (!t || t.startsWith("/") || t.includes("\\")) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(t)) return false;
+  return t.split("/").every((seg, i, all) => seg !== "." && seg !== ".." && (seg !== "" || i === all.length - 1));
+}
+
+/**
  * Refuses a grant that `never_writes` would cancel, before anything is written.
  *
  * A request filed before the subtraction existed can still be in the queue.
@@ -640,6 +683,23 @@ export function markStale(queue, entries, { runs = STALE_RUNS, gapMs = RUN_GAP_M
  * decision; seisin will not make it by writing one of them silently.
  */
 export function refuseIfBarred(config, request) {
+  // Before anything reads it: a target that is not written the one way it
+  // resolves is not granted, whatever it would resolve to (plainTarget).
+  if (String(request.target ?? "").startsWith("/"))
+    throw new Error(`"${String(request.target)}" is absolute: a request names a path relative to the root. Decline it.`);
+  // The root itself (".") is left to the whole-repository rule below, which says why.
+  if (!plainTarget(request.target) && !["", ".", "./"].includes(String(request.target ?? "").trim()))
+    throw new Error(
+      `"${String(request.target)}" is not a plain path relative to the root (no ".", "..", empty segments or hidden ` +
+      `characters): a request cannot be granted under a name other than the path it opens. Decline it.`);
+  // On a disk that does not tell case apart, only the path as the disk spells it.
+  if (process.platform === "darwin" && plainTarget(request.target)) {
+    const spelled = diskSpelling(config, request.target);
+    if (spelled && spelled !== "." && spelled !== String(request.target).replace(/\/+$/, ""))
+      throw new Error(
+        `"${String(request.target)}" is spelled "${spelled}" on disk, and this disk does not tell case apart: a ` +
+        `request is granted only under the path as the disk spells it, so the policy names what the kernel opens. Decline it.`);
+  }
   // A read is granted as a key, and a key lives in a [keys] dir. Anything else
   // written into `keys` leaves the role with a policy that `check` and `run`
   // refuse, so the grant is refused first, with nothing written.
@@ -692,7 +752,7 @@ export function refuseIfBarred(config, request) {
    * editing the policy, not from approving one denial.
    */
   const grant = request.grant ?? grantFor(request);
-  const g = String(grant).replace(/^\.\/+/, "").replace(/\/+$/, "");
+  const g = posix.normalize(String(grant)).replace(/^\.\/+/, "").replace(/\/+$/, "");
   if (["", ".", "*", "**", "./**"].includes(g) || /^(\*\*\/)*\*\*$/.test(g))
     throw new Error(
       `this request would grant ${request.role} the whole repository ("${grant}"), every other ` +
@@ -847,6 +907,7 @@ export function applyGrant(toml, request, note = "") {
     inner = inner.slice(0, at) + "," + inner.slice(at);
   }
   const stamp = `# granted ${new Date().toISOString().slice(0, 10)} · asked ${request.times}×` +
+                `${request.run ? ` · run ${cleanReason(String(request.run))}` : ""}` +
                 `${note ? ` · «${cleanReason(note)}»` : ""}`;
   const eol = toml.includes("\r\n") ? "\r\n" : "\n";
   const edited = section.slice(0, start) + `${inner}${eol}  "${request.grant}"   ${stamp}${eol}]` + section.slice(list.end + 1);

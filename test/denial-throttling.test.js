@@ -75,3 +75,19 @@ test("throttling ps does not lose a denial from a process younger than the snaps
   assert.equal(calls, before + 1, "one snapshot for the deferred look");
   w.close();
 });
+
+/* ── Only the kernel speaks for the kernel ─────────────────────────────── */
+
+test("the system log is read for the kernel's denials only, live and recovered", async () => {
+  const { recoverDenials, PREDICATE } = await import("../src/violations.js");
+  // A process inside the sandbox can write a line shaped like a denial with
+  // logger(1) (measured under tartaros 0.1.0-alpha.37); only pid 0 is the kernel.
+  assert.match(PREDICATE, /processID == 0/);
+  const asked = [];
+  const w = watchDenials(() => {}, { argv: ["sh"], platform: "darwin", spawnFn: (bin, args) => { asked.push(args); return fakeStream(); } });
+  await w.close({ drain: 0 });
+  await recoverDenials({ since: new Date(0), until: new Date(), seen: new Map(), accept: () => {}, cap: 50,
+    spawnFn: (bin, args) => { asked.push(args); const c = fakeStream(); queueMicrotask(() => { c.stdout.push(null); c.emit("close", 0); }); return c; } });
+  assert.ok(asked.length >= 2, "the live stream and the recovery both asked the system log");
+  for (const args of asked) assert.equal(args[args.indexOf("--predicate") + 1], PREDICATE);
+});

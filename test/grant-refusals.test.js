@@ -221,3 +221,52 @@ test("a read of a key in a key directory is still granted as a key", () => {
   assert.deepEqual(loadConfig(join(box, "seisin.toml")).roles.a.keys.length, 1);
   assert.deepEqual(pending(requestsPath(box)), []);
 });
+
+test("a request is granted only under the plain path it opens: no '..', no hidden characters", async () => {
+  const { refuseIfBarred, plainTarget } = await import("../src/requests.js");
+  const box = repo("seisin-x-dotdot-", '[roles.a]\nwrites = ["a/**"]\nkeys = []\n\n[roles.b]\nwrites = ["src/**"]\n');
+  const cfg = loadConfig(join(box, "seisin.toml"));
+  // `src/../**` read as a folder and, joined to the root, granted the root;
+  // `tests/../../**` the folder above it.
+  for (const target of ["src/../x", "tests/../../x", "/etc/x", "a//b", "./b/x", "b/\u202ex"]) {
+    assert.equal(plainTarget(target), false, target);
+    assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target }), /not a plain path|is absolute/, target);
+  }
+  // The whole-repo rule reads the grant as the path it resolves to.
+  assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "src/x.ts", grant: "src/../**" }), /whole repository/);
+  assert.doesNotThrow(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "src/x.ts" }));
+});
+
+test("the hook's socket cannot queue a request whose target climbs", async () => {
+  const { intake } = await import("../src/intake.js");
+  const box = repo("seisin-x-sock-", '[roles.a]\nwrites = ["a/**"]\nkeys = []\n\n[roles.b]\nwrites = ["src/**"]\n');
+  const cfg = loadConfig(join(box, "seisin.toml"));
+  const take = intake({ config: cfg, role: "a", runId: "r1", label: "r1", observe: false, settings: { filesystem: {}, network: {} }, notify: null, expectDenied: [] });
+  for (const target of ["src/../x", "src/x.ts"]) take.fromHook("requests", { action: "write", target });
+  assert.deepEqual(pending(requestsPath(box)).map((r) => r.target), ["src/x.ts"]);
+});
+
+test("on a disk that does not tell case apart, a request is granted only as the disk spells it", { skip: process.platform !== "darwin" && "APFS case" }, async () => {
+  const { refuseIfBarred, diskSpelling } = await import("../src/requests.js");
+  const { intake } = await import("../src/intake.js");
+  const box = repo("seisin-x-case-", '[roles.a]\nwrites = ["a/**"]\nkeys = []\n\n[roles.dev]\nwrites = ["src/**"]\nprivate = ["secret"]\n');
+  mkdirSync(join(box, "secret"));
+  const cfg = loadConfig(join(box, "seisin.toml"));
+  assert.equal(diskSpelling(cfg, "Secret/a.md"), "secret/a.md");
+  // `Secret/a` read as unowned and was not refused as dev's private folder.
+  assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "Secret/a.md" }), /spelled "secret\/a.md" on disk/);
+  assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "secret/a.md" }), /private folder/);
+  // From the socket it is queued as the disk spells it, so the same rules see it.
+  const take = intake({ config: cfg, role: "a", runId: "c1", label: "c1", settings: { filesystem: {}, network: {} }, notify: null });
+  mkdirSync(join(box, "src"));
+  take.fromHook("requests", { action: "write", target: "SRC/x.ts" });
+  assert.deepEqual(pending(requestsPath(box)).map((r) => [r.target, r.owners]), [["src/x.ts", ["dev"]]]);
+});
+
+test("a grant's provenance names the run that last asked for it", () => {
+  const box = repo("seisin-x-prov-");
+  record(requestsPath(box), { role: "a", action: "write", target: "b/x.ts", owners: [], run: "01RUNFIRST" });
+  record(requestsPath(box), { role: "a", action: "write", target: "b/x.ts", owners: [], run: "01RUNLAST" });
+  grant(loadConfig(join(box, "seisin.toml")), ["1"]);
+  assert.match(readFileSync(join(box, "seisin.toml"), "utf8"), /"b\/\*\*"\s+# granted \S+ · asked 2× · run 01RUNLAST/);
+});

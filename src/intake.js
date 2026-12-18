@@ -27,7 +27,7 @@ import { browserFor } from "./browsers.js";
 import { toRepoRelative, samePath } from "./paths.js";
 import { explain, ownersOf, keyHolders, inKeyDir, privateOwner } from "./owners.js";
 import { append, logPath } from "./log.js";
-import { record, requestsPath } from "./requests.js";
+import { record, requestsPath, plainTarget, diskSpelling } from "./requests.js";
 import { inScope, scopeOf, reachedForContent } from "./violations.js";
 import { mcpServer } from "./hook.js";
 import { policyId } from "./config.js";
@@ -58,6 +58,9 @@ const TCP_PROBE = /^tcp:\d{1,5}$/;
  */
 const CANARY_LATE_MS = 30_000;
 
+/** Lines one run may send through the hook's socket (see fromHook); SEISIN_HOOK_MAX changes it. */
+export const HOOK_MAX = 5000;
+
 export function intake({ config, role, runId, label = null, observe = false, settings, notify, chain = null, expectDenied = [], trace = {}, ceiling = null }) {
   // `trace` is the launcher's (trace.js), read by the parent: in the stamp, so a
   // line the sandbox sends cannot claim another run's trace.
@@ -76,7 +79,7 @@ export function intake({ config, role, runId, label = null, observe = false, set
     // nothing and the next run with the same narrowing would be refused again.
     // The denial stays in the log; the launcher decides what a run may touch.
     if (ceiling && asked.action === "write" && explain(ceiling, role, "write", asked.target).allowed) return;
-    record(requestsPath(config.root), { ...asked, chain });
+    record(requestsPath(config.root), { ...asked, chain, run: stamp.run });
     notify?.maybe(asked);
   };
 
@@ -84,7 +87,19 @@ export function intake({ config, role, runId, label = null, observe = false, set
   const keyDirs = (config.keyDirs ?? []).map((d) => (d.startsWith("/") ? d : join(config.root, d)));
   const connects = new Set();         // one line per refused target per run
   const systems = new Set();          // one line per operation and service per run
-  const stats = { offPolicy: 0, walks: 0, expected: 0, probes: 0, canaryProbes: 0, atomic: [], browsers: [] };
+  const stats = { offPolicy: 0, walks: 0, expected: 0, probes: 0, canaryProbes: 0, atomic: [], browsers: [], hookLines: 0, hookCapped: 0 };
+
+  /**
+   * How many lines one run may send through the hook's socket.
+   *
+   * Every line was appended, as many as came. The log rotates at 8 MiB and
+   * keeps five retired segments, so a process inside the sandbox that sent
+   * lines in a loop (measured: ~27,000 of 1.8 KB) pushed the run's own kernel
+   * denials out of the log, and `log verify` then read the pruned start as
+   * intact. A real hook sends a line per tool call; past the cap the rest is
+   * counted, said once, and written down at the end of the run (run-end).
+   */
+  const hookMax = Number(process.env.SEISIN_HOOK_MAX) > 0 ? Number(process.env.SEISIN_HOOK_MAX) : HOOK_MAX;
 
   /**
    * A denial the caller asked for is recorded, and asked about by nobody.
@@ -128,6 +143,11 @@ export function intake({ config, role, runId, label = null, observe = false, set
    */
   function fromHook(to, entry) {
     if (!entry || typeof entry !== "object") return;
+    if (++stats.hookLines > hookMax) {
+      if (stats.hookCapped++ === 0)
+        log({ event: "hook-capped", role, max: hookMax });
+      return;
+    }
 
     /**
      * An MCP tool call. It names a resource, not a path, so it is recorded and
@@ -213,6 +233,15 @@ export function intake({ config, role, runId, label = null, observe = false, set
      * `never_writes` path, git's metadata, or a protected one, none of which a
      * grant can open.
      */
+    // Only a target written the one way it resolves (requests.js, plainTarget):
+    // `src/../**` read as a folder and granted the root.
+    if (!plainTarget(entry.target)) return;
+    // As the disk spells it (requests.js, diskSpelling): `Secret/a` read as unowned.
+    if (process.platform === "darwin") {
+      const spelled = diskSpelling(config, entry.target);
+      if (!spelled || spelled === ".") return;
+      entry = { ...entry, target: spelled };
+    }
     const v = explain(config, role, entry.action, entry.target);
     if (v.allowed || v.neverWrites || v.gitMetadata || v.protected || v.privateTo) return;
     if (temporary(entry.action, entry.target)) return;
