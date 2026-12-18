@@ -41,6 +41,23 @@ changed rather than failing on the old spelling.
 - **What configures the sandbox's launcher never crosses into the role's environment, named or not:**
   `TARTAROS_*`, `DYLD_*`, `LD_PRELOAD`, `LD_AUDIT`. The same environment starts tartaros outside the sandbox
   (`--inherit-env`). `NODE_OPTIONS` and `LD_LIBRARY_PATH` still cross when named.
+- **A write named inside the repository that a symlink takes outside it stops the run.** `writes = ["docs/**"]`
+  or `--only docs/**` with `docs` a link (one a role that writes the repo can leave for the next run) handed
+  the sandbox the folder it points to. tartaros 0.1.0-alpha.37 already refuses such a writable root; seisin now
+  says so before any sandbox, for srt too. A `handoff_exempt` folder that is a link, or resolves outside the
+  repository, stops the run the same way. An entry that climbs on purpose (`../shared/**`) is unchanged.
+- **On macOS a request is granted only as the disk spells it.** APFS does not tell `Secret/a` from `secret/a`,
+  and the checks a grant passes did: a request for `Secret/a` read as unowned and was not refused as another
+  role's private folder. A request from the hook is queued in the disk's spelling, and `grant` refuses one that
+  differs from it.
+- **A tartaros on PATH is used only if it is at least the version seisin depends on.** The pinned package is
+  still found first; one built long ago and left on PATH was used without a look at its version.
+- **`--only` takes a role's `private` folders away too**, unless it names them: `--only src/api/**` left
+  `notes/` writable. They stay the role's to read and nobody else's.
+- **A grant's provenance comment names the run that last asked for it** (`· run <id>`): a policy many runs
+  share said only the date and the count.
+- **`~/.npm/_logs` is not denied where the policy already gives the role the folder around it.** A launcher
+  that runs each agent with a home of its own had every npm log in it refused.
 - What `grant` and `decline` print back (the grant, the reason) goes through the same cleaning as the queue, and
   that cleaning also drops bidirectional, zero-width and separator characters, which change what a line shows
   without showing themselves.

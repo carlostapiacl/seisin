@@ -34,6 +34,8 @@ import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, r
 import { randomBytes } from "node:crypto";
 import { dirname, join, resolve, posix } from "node:path";
 import { tomlString } from "./layout.js";
+import { realOrSelf } from "./grants.js";
+import { realAncestor } from "./paths.js";
 import { defaultStateDir, stateDir } from "./state.js";
 import { send } from "./spool.js";
 import { trimEnd } from "./lines.js";
@@ -195,9 +197,12 @@ export function queueData(queue) {
  * from the decision the parent checked before starting it — never from
  * anything the sandbox sent. A line without one starts a chain of its own.
  */
-export function record(file, { role, action, target, owners, chain = null }) {
+export function record(file, { role, action, target, owners, chain = null, run = null }) {
   return write(file, {
     kind: "asked", key: keyOf({ role, action, target }), role, action, target, owners: owners ?? [],
+    // Which run asked: a grant lands in a policy many runs share, and its
+    // provenance comment names the run that last asked for it.
+    ...(typeof run === "string" && run ? { run: run.slice(0, 128) } : {}),
     ...(chain && { chain: { id: chain.id, depth: chain.depth, visited: chain.visited } }),
   });
 }
@@ -400,11 +405,12 @@ function reduce(entries) {
         keepChain(seen, e);
         continue;
       }
-      if (seen) { seen.times++; seen.last = e.at; keepChain(seen, e); continue; }
+      if (seen) { seen.times++; seen.last = e.at; if (e.run) seen.run = e.run; keepChain(seen, e); continue; }
       const fresh = {
         key: e.key, role: e.role, action: e.action, target: e.target,
         owners: e.owners ?? [], grant: grantFor(e),
         times: 1, first: e.at, last: e.at, state: "pending", reason: "",
+        ...(e.run ? { run: e.run } : {}),
       };
       keepChain(fresh, e);
       byKey.set(e.key, fresh);
@@ -631,6 +637,23 @@ export function markStale(queue, entries, { runs = STALE_RUNS, gapMs = RUN_GAP_M
 }
 
 /**
+ * `target` as the disk spells it, relative to the root, or null when that is
+ * not inside the root. APFS does not tell `Secret/a` from `secret/a`, and the
+ * questions a grant is checked against (whose private folder, which owner) did:
+ * a request for `Secret/a` read as unowned and was not refused as `dev`'s
+ * private folder, while the kernel would have opened `secret/`. What exists of
+ * the path is read back in its own case (realpath); what does not stays as
+ * written.
+ */
+export function diskSpelling(config, target) {
+  const root = realOrSelf(config.root);
+  const real = realAncestor(join(config.root, String(target)));
+  if (real === root) return ".";
+  if (!real.startsWith(root.endsWith("/") ? root : root + "/")) return null;
+  return real.slice(root.length + (root.endsWith("/") ? 0 : 1));
+}
+
+/**
  * A path as a request may name it: relative to the root, one way to write it.
  *
  * A request from the hook's socket carries the target the process inside the
@@ -669,6 +692,14 @@ export function refuseIfBarred(config, request) {
     throw new Error(
       `"${String(request.target)}" is not a plain path relative to the root (no ".", "..", empty segments or hidden ` +
       `characters): a request cannot be granted under a name other than the path it opens. Decline it.`);
+  // On a disk that does not tell case apart, only the path as the disk spells it.
+  if (process.platform === "darwin" && plainTarget(request.target)) {
+    const spelled = diskSpelling(config, request.target);
+    if (spelled && spelled !== "." && spelled !== String(request.target).replace(/\/+$/, ""))
+      throw new Error(
+        `"${String(request.target)}" is spelled "${spelled}" on disk, and this disk does not tell case apart: a ` +
+        `request is granted only under the path as the disk spells it, so the policy names what the kernel opens. Decline it.`);
+  }
   // A read is granted as a key, and a key lives in a [keys] dir. Anything else
   // written into `keys` leaves the role with a policy that `check` and `run`
   // refuse, so the grant is refused first, with nothing written.
@@ -876,6 +907,7 @@ export function applyGrant(toml, request, note = "") {
     inner = inner.slice(0, at) + "," + inner.slice(at);
   }
   const stamp = `# granted ${new Date().toISOString().slice(0, 10)} · asked ${request.times}×` +
+                `${request.run ? ` · run ${cleanReason(String(request.run))}` : ""}` +
                 `${note ? ` · «${cleanReason(note)}»` : ""}`;
   const eol = toml.includes("\r\n") ? "\r\n" : "\n";
   const edited = section.slice(0, start) + `${inner}${eol}  "${request.grant}"   ${stamp}${eol}]` + section.slice(list.end + 1);

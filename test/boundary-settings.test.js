@@ -272,3 +272,15 @@ test("the same repo always gets the same isolated home", () => {
   const cfg = { root: "/Users/someone/repo" };
   assert.equal(roleHomeRoot(cfg), roleHomeRoot({ ...cfg }));
 });
+
+test("~/.npm/_logs is not denied where the policy already gives the role the folder around it", async () => {
+  const { policyFrom } = await import("./_tmp.js");
+  // A launcher that runs each agent with a home of its own writes that home:
+  // every npm log there was refused, for a folder nobody shares.
+  const own = policyFrom('[runtime]\nwrites = ["~/.npm"]\n\n[roles.r]\nwrites = ["src/**"]\n');
+  const { denyRead, denyWrite } = settingsFor(own, "r").filesystem;
+  assert.ok(!denyRead.some((p) => p.endsWith("/.npm/_logs")));
+  assert.ok(!denyWrite.some((p) => p.endsWith("/.npm/_logs")));
+  // ~/.claude/debug keeps its deny, and a role without the folder keeps both.
+  if (process.platform === "darwin") assert.ok(denyWrite.some((p) => p.endsWith("/.claude/debug")));
+});

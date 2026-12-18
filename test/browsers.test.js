@@ -132,7 +132,7 @@ test("tartaros is asked about the file it would be handed, with the field in it"
   const dir = scratch("seisin-browsers-tt-");
   const bin = join(dir, "tartaros");
   const seen = join(dir, "seen.json");
-  writeFileSync(bin, `#!/bin/sh\nwhile [ "$1" != "--settings" ]; do shift; done\ncp "$2" ${JSON.stringify(seen)}\nexit 0\n`);
+  writeFileSync(bin, `#!/bin/sh\n[ "$1" = "--version" ] && { echo "tartaros 99.0.0 (stand-in)"; exit 0; }\nwhile [ "$1" != "--settings" ]; do shift; done\ncp "$2" ${JSON.stringify(seen)}\nexit 0\n`);
   chmodSync(bin, 0o755);
   writeFileSync(join(dir, "seisin.toml"), '[sandbox]\nprovider = "tartaros"\n[roles.agent]\nwrites = ["src/**"]\nbrowsers = ["chromium"]\n');
   const config = loadConfig(join(dir, "seisin.toml"));

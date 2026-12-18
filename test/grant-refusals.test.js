@@ -245,3 +245,28 @@ test("the hook's socket cannot queue a request whose target climbs", async () =>
   for (const target of ["src/../x", "src/x.ts"]) take.fromHook("requests", { action: "write", target });
   assert.deepEqual(pending(requestsPath(box)).map((r) => r.target), ["src/x.ts"]);
 });
+
+test("on a disk that does not tell case apart, a request is granted only as the disk spells it", { skip: process.platform !== "darwin" && "APFS case" }, async () => {
+  const { refuseIfBarred, diskSpelling } = await import("../src/requests.js");
+  const { intake } = await import("../src/intake.js");
+  const box = repo("seisin-x-case-", '[roles.a]\nwrites = ["a/**"]\nkeys = []\n\n[roles.dev]\nwrites = ["src/**"]\nprivate = ["secret"]\n');
+  mkdirSync(join(box, "secret"));
+  const cfg = loadConfig(join(box, "seisin.toml"));
+  assert.equal(diskSpelling(cfg, "Secret/a.md"), "secret/a.md");
+  // `Secret/a` read as unowned and was not refused as dev's private folder.
+  assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "Secret/a.md" }), /spelled "secret\/a.md" on disk/);
+  assert.throws(() => refuseIfBarred(cfg, { role: "a", action: "write", target: "secret/a.md" }), /private folder/);
+  // From the socket it is queued as the disk spells it, so the same rules see it.
+  const take = intake({ config: cfg, role: "a", runId: "c1", label: "c1", settings: { filesystem: {}, network: {} }, notify: null });
+  mkdirSync(join(box, "src"));
+  take.fromHook("requests", { action: "write", target: "SRC/x.ts" });
+  assert.deepEqual(pending(requestsPath(box)).map((r) => [r.target, r.owners]), [["src/x.ts", ["dev"]]]);
+});
+
+test("a grant's provenance names the run that last asked for it", () => {
+  const box = repo("seisin-x-prov-");
+  record(requestsPath(box), { role: "a", action: "write", target: "b/x.ts", owners: [], run: "01RUNFIRST" });
+  record(requestsPath(box), { role: "a", action: "write", target: "b/x.ts", owners: [], run: "01RUNLAST" });
+  grant(loadConfig(join(box, "seisin.toml")), ["1"]);
+  assert.match(readFileSync(join(box, "seisin.toml"), "utf8"), /"b\/\*\*"\s+# granted \S+ · asked 2× · run 01RUNLAST/);
+});

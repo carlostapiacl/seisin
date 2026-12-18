@@ -146,8 +146,14 @@ export function settingsFor(config, roleName, spool = null, observe = false, { a
    *   to; making it empty changes nothing for anyone.
    */
   const scratch = writePathsOf(config, config.roles[roleName] ?? { name: roleName, writes: [] }, { agent });
+  // `~/.npm/_logs` is left alone where the policy already gives the role the
+  // folder around it: a launcher that runs each agent with a home of its own
+  // (HOME = the run's home, in `[runtime] writes`) had every npm log refused
+  // there — 63 runs in three days of one pilot — for a folder nobody shares.
+  const grantedAround = (p) => scratch.some((w) => p.startsWith(w.endsWith("/") ? w : w + "/"));
   const runtimeConvenience = ["~/.npm/_logs", "~/.claude/debug"]
     .map(expand)
+    .filter((p, i) => i !== 0 || !grantedAround(p))
     .filter((p) => process.platform !== "linux" || existsSync(p) || madeFirst(p, scratch));
   /**
    * The runtime's own temp directory, shared by every sandbox on the machine.

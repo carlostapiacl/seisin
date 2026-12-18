@@ -27,7 +27,7 @@ import { browserFor } from "./browsers.js";
 import { toRepoRelative, samePath } from "./paths.js";
 import { explain, ownersOf, keyHolders, inKeyDir, privateOwner } from "./owners.js";
 import { append, logPath } from "./log.js";
-import { record, requestsPath, plainTarget } from "./requests.js";
+import { record, requestsPath, plainTarget, diskSpelling } from "./requests.js";
 import { inScope, scopeOf, reachedForContent } from "./violations.js";
 import { mcpServer } from "./hook.js";
 import { policyId } from "./config.js";
@@ -79,7 +79,7 @@ export function intake({ config, role, runId, label = null, observe = false, set
     // nothing and the next run with the same narrowing would be refused again.
     // The denial stays in the log; the launcher decides what a run may touch.
     if (ceiling && asked.action === "write" && explain(ceiling, role, "write", asked.target).allowed) return;
-    record(requestsPath(config.root), { ...asked, chain });
+    record(requestsPath(config.root), { ...asked, chain, run: stamp.run });
     notify?.maybe(asked);
   };
 
@@ -236,6 +236,12 @@ export function intake({ config, role, runId, label = null, observe = false, set
     // Only a target written the one way it resolves (requests.js, plainTarget):
     // `src/../**` read as a folder and granted the root.
     if (!plainTarget(entry.target)) return;
+    // As the disk spells it (requests.js, diskSpelling): `Secret/a` read as unowned.
+    if (process.platform === "darwin") {
+      const spelled = diskSpelling(config, entry.target);
+      if (!spelled || spelled === ".") return;
+      entry = { ...entry, target: spelled };
+    }
     const v = explain(config, role, entry.action, entry.target);
     if (v.allowed || v.neverWrites || v.gitMetadata || v.protected || v.privateTo) return;
     if (temporary(entry.action, entry.target)) return;

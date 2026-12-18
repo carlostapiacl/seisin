@@ -440,3 +440,42 @@ test("--only gets past that check once the runtime leaves the repo out of scratc
     { cwd: dir, encoding: "utf8", input: "", env: (({ SEISIN_STATE_DIR, SEISIN_SPOOL, ...e }) => e)(process.env) });
   assert.doesNotMatch(r.stderr, /--only cannot hold here/);
 });
+
+test("a write named inside the repo that a symlink takes outside it stops the run", async () => {
+  const { refuseEscapingWrites } = await import("../src/commands/run.js");
+  const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync: w } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const repo = mkdtempSync(join(tmpdir(), "seisin-esc-"));
+  const outside = mkdtempSync(join(tmpdir(), "seisin-out-"));
+  mkdirSync(join(repo, "src"));
+  // What a role that writes the repo can leave for the next run.
+  symlinkSync(outside, join(repo, "docs"));
+  const cfg = (writes) => ({ root: repo, roles: { r: { name: "r", writes } } });
+  assert.throws(() => refuseEscapingWrites(cfg(["docs/**"]), "r"), /outside the repository/);
+  assert.throws(() => refuseEscapingWrites(cfg(["docs/a.md"]), "r"), /outside the repository/);
+  // Inside, `**`, and an entry that climbs on purpose: left alone.
+  for (const writes of [["src/**"], ["**"], ["../shared/**"], ["new/not-there/**"]])
+    assert.doesNotThrow(() => refuseEscapingWrites(cfg(writes), "r"), writes.join());
+  // A folder left out of trust-handoff protection that is a link.
+  symlinkSync(outside, join(repo, "vendor"));
+  const exempt = { root: repo, roles: { r: { name: "r", writes: ["**"], handoffExempt: ["vendor"] } } };
+  assert.throws(() => refuseEscapingWrites(exempt, "r"), /handoff_exempt .* a symlink/);
+  mkdirSync(join(repo, "lib"));
+  assert.doesNotThrow(() => refuseEscapingWrites({ root: repo, roles: { r: { name: "r", writes: ["**"], handoffExempt: ["lib"] } } }, "r"));
+  w(join(repo, "seisin.toml"), "");
+});
+
+test("--only takes a role's private folder away too, unless it covers it", async () => {
+  const { effectiveConfig } = await import("../src/narrow.js");
+  const { explain } = await import("../src/owners.js");
+  const { mkdtempSync, writeFileSync: w } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const repo = mkdtempSync(join(tmpdir(), "seisin-priv-"));
+  w(join(repo, "seisin.toml"), '[roles.r]\nwrites = ["src/**"]\nprivate = ["notes"]\n');
+  const base = loadConfig(join(repo, "seisin.toml"), undefined, { root: repo });
+  const run = effectiveConfig(base, "r", { only: ["src/api/**"], deny: [] }).config;
+  assert.equal(explain(run, "r", "write", "notes/a.md").allowed, false, "notes/ is not this run's to write");
+  assert.equal(explain(run, "r", "write", "src/api/x.ts").allowed, true);
+  const kept = effectiveConfig(base, "r", { only: ["src/api/**", "notes/**"], deny: [] }).config;
+  assert.equal(explain(kept, "r", "write", "notes/a.md").allowed, true, "named by --only, it stays");
+});
