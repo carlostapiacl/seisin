@@ -73,3 +73,31 @@ test("protectedBy still names every control file, case-folded, and only whole se
   assert.ok(protectedBy(cfg, ".VSCODE/tasks.json", { platform: "darwin" }));
   assert.equal(protectedBy(cfg, ".VSCODE/tasks.json", { platform: "linux" }), null);
 });
+
+test("what core.hooksPath and core.fsmonitor name is protected, existing or not, in a repo and in a worktree", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { realpathSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { gitRunsFrom } = await import("../src/surface.js");
+  const cfg = policy(`[roles.a]\nwrites = ["**"]\n`);
+  const git = (...a) => execFileSync("git", a, { cwd: cfg.root, stdio: "ignore" });
+  git("init", "-q");
+  // A real checkout had `core.hooksPath = .githooks` and no `.githooks`: a role
+  // that writes `**` could create the hook the next commit outside ran.
+  git("config", "core.hooksPath", ".githooks");
+  git("config", "core.fsmonitor", "tools/watch.sh");
+  const root = cfg.root;
+  const denies = denyFor(cfg, cfg.roles.a, { platform: "darwin" }).map((e) => e.path);
+  assert.ok(denies.includes(join(root, ".githooks")), "hooksPath");
+  assert.ok(denies.includes(join(root, "tools/watch.sh")), "fsmonitor");
+  // `true` is git's own daemon, not a program in the tree; outside the territory is not the role's to write.
+  git("config", "core.fsmonitor", "true");
+  git("config", "core.hooksPath", "/usr/local/share/hooks");
+  assert.deepEqual(gitRunsFrom(root), []);
+  // A worktree reads its repository's common config.
+  git("config", "core.hooksPath", ".husky/_");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x");
+  const wt = join(realpathSync(mkdtempSync(join(tmpdir(), "seisin-hp-"))), "wt");
+  git("worktree", "add", "-q", wt);
+  assert.deepEqual(gitRunsFrom(wt).map((e) => e.path), [join(wt, ".husky/_")]);
+});

@@ -64,3 +64,18 @@ test("naming a credential explicitly works; sweeping one up does not", () => {
   const named = { ...cfg.roles.frontend, env: ["DEPLOY_TOKEN"] };
   assert.equal(buildEnv(parent, named).env.DEPLOY_TOKEN, "t");
 });
+
+test("what configures the sandbox's launcher, or is injected into it, never crosses, named or not", async () => {
+  const { LAUNCHER } = await import("../src/env.js");
+  const role = { name: "r", env: ["TARTAROS_STATE_DIR", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "NODE_OPTIONS", "LD_LIBRARY_PATH"] };
+  const parent = { TARTAROS_STATE_DIR: "/x", DYLD_INSERT_LIBRARIES: "/y.dylib", LD_PRELOAD: "/z.so", NODE_OPTIONS: "--max-old-space-size=4096", LD_LIBRARY_PATH: "/lib" };
+  const { env, dropped } = buildEnv(parent, role);
+  for (const n of ["TARTAROS_STATE_DIR", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"]) {
+    assert.equal(env[n], undefined, n);
+    assert.ok(dropped.includes(n), n);
+    assert.match(n, LAUNCHER);
+  }
+  // A build's own options still cross when the role names them.
+  assert.equal(env.NODE_OPTIONS, "--max-old-space-size=4096");
+  assert.equal(env.LD_LIBRARY_PATH, "/lib");
+});

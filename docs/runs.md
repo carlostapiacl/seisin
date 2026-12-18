@@ -101,6 +101,18 @@ back from the stored log once at the end (`log-recovered`, bounded by `SEISIN_RE
 default). If that could not read everything back, the run also says **record incomplete**: the
 boundary held, but some of its denials may be missing from the log.
 
+A run may send at most `SEISIN_HOOK_MAX` lines (5,000 by default) through the hook's socket. Past
+that the rest is not written, `hook-capped` says so once, and the run also reads **record
+incomplete**: a run that sends lines in a loop would otherwise rotate its own kernel denials out
+of the log.
+
+The last line of every run is `run-end`: its exit (and signal), the kernel denials attributed to
+it, to other runs (`foreign`) and to nobody (`unattributed`), the batches the system log dropped
+and the ones recovered, and how many lines the hook sent and how many were capped. A run without
+one did not end through seisin (killed, or its log cut short). A launcher that keeps the hash of
+that line outside the state directory can tell later that nothing after it was removed: the chain
+alone shows an edit or a deletion inside the log, not a tail cut off.
+
 **When something is missing:**
 
 - **No `run.json`**, or one that is not a JSON object: the run is listed under its folder's

@@ -280,7 +280,10 @@ function digestLines(all, id, classes) {
   const dropped = all.filter((e) => e.event === "log-dropped").reduce((n, e) => n + (Number(e.batches) || 0), 0);
   const recoveries = all.filter((e) => e.event === "log-recovered");
   const recovered = recoveries.reduce((n, e) => n + (Number(e.recovered) || 0), 0);
-  const incomplete = dropped > 0 && (recoveries.length < all.filter((e) => e.event === "log-dropped").length || recoveries.some((e) => e.error));
+  // A run that sent more through the hook than one run may (intake.js, HOOK_MAX)
+  // has lines that were not kept: incomplete as well.
+  const capped = all.some((e) => e.event === "hook-capped");
+  const incomplete = capped || (dropped > 0 && (recoveries.length < all.filter((e) => e.event === "log-dropped").length || recoveries.some((e) => e.error)));
   const canaries = all.filter((e) => e.event === "canary");
   const canary = canaries.length ? canaries[canaries.length - 1] : null;
   const outcome = canaries.some((e) => e.confined === false) ? "refused"

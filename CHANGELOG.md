@@ -23,6 +23,24 @@ changed rather than failing on the old spelling.
 - **`--var` takes a value that names one place:** an absolute path written the one way it resolves, or a word
   without `/` (a port). `..`, `.`, `//`, a relative path, a glob character or `$` are refused: the policy is
   filled in again when it loads, and a `$NAME` inside a value was filled in twice.
+- **A run cannot rotate its own evidence out of the log.** Every line the hook's socket received was appended,
+  as many as came; at 8 MiB a segment the log keeps six, so ~27,000 lines sent in a loop pushed the run's own
+  kernel denials out, and `log verify` read the pruned start as intact. One run now sends at most
+  `SEISIN_HOOK_MAX` lines (5,000); past that nothing is written or queued, `hook-capped` says so once, and the
+  run reads *record incomplete*.
+- **Every run ends with a `run-end` line**: its exit and signal, the kernel denials attributed to it, to other
+  runs and to nobody, the system log's dropped and recovered batches, and the hook's lines and capped ones.
+  Those counts were not written anywhere, and a run whose tail was cut looked like one that ended
+  (docs/runs.md).
+- **What `core.hooksPath` and `core.fsmonitor` name is a control file.** The comment said git's config was
+  covered; only `.git/hooks` and `.git/config` were. Measured with a real run under tartaros: in a repository
+  with `core.hooksPath = .githooks` and no `.githooks`, a role that writes `**` created
+  `.githooks/pre-commit`, which the next commit outside ran. That folder (husky's `.husky/_` included) and an
+  fsmonitor program inside the territory are now denied, existing or not on macOS, and read from a worktree's
+  common config too.
+- **What configures the sandbox's launcher never crosses into the role's environment, named or not:**
+  `TARTAROS_*`, `DYLD_*`, `LD_PRELOAD`, `LD_AUDIT`. The same environment starts tartaros outside the sandbox
+  (`--inherit-env`). `NODE_OPTIONS` and `LD_LIBRARY_PATH` still cross when named.
 - What `grant` and `decline` print back (the grant, the reason) goes through the same cleaning as the queue, and
   that cleaning also drops bidirectional, zero-width and separator characters, which change what a line shows
   without showing themselves.

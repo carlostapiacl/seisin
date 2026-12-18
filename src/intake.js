@@ -58,6 +58,9 @@ const TCP_PROBE = /^tcp:\d{1,5}$/;
  */
 const CANARY_LATE_MS = 30_000;
 
+/** Lines one run may send through the hook's socket (see fromHook); SEISIN_HOOK_MAX changes it. */
+export const HOOK_MAX = 5000;
+
 export function intake({ config, role, runId, label = null, observe = false, settings, notify, chain = null, expectDenied = [], trace = {}, ceiling = null }) {
   // `trace` is the launcher's (trace.js), read by the parent: in the stamp, so a
   // line the sandbox sends cannot claim another run's trace.
@@ -84,7 +87,19 @@ export function intake({ config, role, runId, label = null, observe = false, set
   const keyDirs = (config.keyDirs ?? []).map((d) => (d.startsWith("/") ? d : join(config.root, d)));
   const connects = new Set();         // one line per refused target per run
   const systems = new Set();          // one line per operation and service per run
-  const stats = { offPolicy: 0, walks: 0, expected: 0, probes: 0, canaryProbes: 0, atomic: [], browsers: [] };
+  const stats = { offPolicy: 0, walks: 0, expected: 0, probes: 0, canaryProbes: 0, atomic: [], browsers: [], hookLines: 0, hookCapped: 0 };
+
+  /**
+   * How many lines one run may send through the hook's socket.
+   *
+   * Every line was appended, as many as came. The log rotates at 8 MiB and
+   * keeps five retired segments, so a process inside the sandbox that sent
+   * lines in a loop (measured: ~27,000 of 1.8 KB) pushed the run's own kernel
+   * denials out of the log, and `log verify` then read the pruned start as
+   * intact. A real hook sends a line per tool call; past the cap the rest is
+   * counted, said once, and written down at the end of the run (run-end).
+   */
+  const hookMax = Number(process.env.SEISIN_HOOK_MAX) > 0 ? Number(process.env.SEISIN_HOOK_MAX) : HOOK_MAX;
 
   /**
    * A denial the caller asked for is recorded, and asked about by nobody.
@@ -128,6 +143,11 @@ export function intake({ config, role, runId, label = null, observe = false, set
    */
   function fromHook(to, entry) {
     if (!entry || typeof entry !== "object") return;
+    if (++stats.hookLines > hookMax) {
+      if (stats.hookCapped++ === 0)
+        log({ event: "hook-capped", role, max: hookMax });
+      return;
+    }
 
     /**
      * An MCP tool call. It names a resource, not a path, so it is recorded and

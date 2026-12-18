@@ -747,6 +747,21 @@ async function finishRun({
   for (const d of brokerDenials(brokerLog))
     append(logPath(config.root), { role, run: runLabel, ...trace, tool: "broker", source: sandbox.name, action: "connect",
       kind: "network", target: d.target, verdict: "denied", owners: [], reason: d.reason, times: d.times });
+  // The last line of the run: what it counted, so a reader can tell a run
+  // that ended from one whose tail is missing (a log cut short, or a seisin
+  // killed before it got here), and see the denials that left no line of
+  // their own — another run's, unattributed, or past the hook's cap. A
+  // launcher that keeps this line's hash outside the state dir can tell, later,
+  // that nothing after it was cut (docs/log.md).
+  {
+    const d = denials.stats ?? {};
+    const h = take.stats ?? {};
+    append(logPath(config.root), { event: "run-end", role, run: runLabel, ...trace,
+      exit: code ?? null, ...(signal ? { signal } : {}),
+      kernel: { attributed: d.attributed ?? 0, foreign: d.foreign ?? 0, unattributed: d.unattributed ?? 0,
+        dropped: d.dropped ?? 0, recovered: d.recovered ?? 0 },
+      hook: { lines: h.hookLines ?? 0, capped: h.hookCapped ?? 0 } });
+  }
   // The run made this directory, so the run removes it.
   cleanup();
 

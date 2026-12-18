@@ -27,7 +27,7 @@
  * writable area is denied to every role, and `seisin check` prints the list
  * with the reason for each entry.
  */
-import { readdirSync, statSync, accessSync, existsSync, realpathSync, constants } from "node:fs";
+import { readdirSync, readFileSync, statSync, accessSync, existsSync, realpathSync, constants } from "node:fs";
 import { join, isAbsolute, delimiter, dirname, resolve, basename, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -495,6 +495,57 @@ function projectRoots(dir, depth = SCAN_DEPTH) {
 }
 
 /**
+ * The paths inside `dir` that its git config tells git to run from:
+ * `core.hooksPath` (a folder of hooks) and `core.fsmonitor` when it names a
+ * program rather than `true`/`false`. Read from `.git/config` and, for a
+ * worktree (`.git` a file), from its repository's common config and its own
+ * `config.worktree`. A relative hooksPath is relative to the working tree, as
+ * git reads it. Only what lands inside `dir`: what lies outside the territory
+ * the role cannot write anyway. Includes (`include.path`) are not followed.
+ */
+export function gitRunsFrom(dir, git = null) {
+  let gitDir = null;
+  try {
+    git ??= statSync(join(dir, ".git"));
+    if (git.isDirectory()) gitDir = join(dir, ".git");
+    else if (git.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(dir, ".git"), "utf8"));
+      if (m) gitDir = resolve(dir, m[1].trim());
+    }
+  } catch { return []; }
+  if (!gitDir) return [];
+  const files = [join(gitDir, "config"), join(gitDir, "config.worktree")];
+  try {
+    const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+    if (common) files.unshift(join(resolve(gitDir, common), "config"));
+  } catch {}
+  const found = [];
+  for (const f of files) {
+    let text;
+    try { text = readFileSync(f, "utf8"); } catch { continue; }
+    let core = false;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.replace(/^\s+/, "");
+      const sec = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"[^"]*")?\s*\]/.exec(line);
+      if (sec) { core = sec[1].toLowerCase() === "core"; continue; }
+      if (!core) continue;
+      const kv = /^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$/.exec(line);
+      if (!kv) continue;
+      const key = kv[1].toLowerCase();
+      if (key !== "hookspath" && key !== "fsmonitor") continue;
+      let v = kv[2].replace(/\s+[#;].*$/, "").trim();
+      if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) v = v.slice(1, -1);
+      if (!v || (key === "fsmonitor" && /^(true|false|yes|no|on|off|0|1)$/i.test(v))) continue;
+      if (v.startsWith("~/")) v = join(homedir(), v.slice(2));
+      const path = resolve(dir, v);
+      if (path === dir || !path.startsWith(dir.endsWith(sep) ? dir : dir + sep)) continue;
+      found.push({ key: key === "hookspath" ? "hooksPath" : "fsmonitor", path });
+    }
+  }
+  return found;
+}
+
+/**
  * The control files of one project directory, as literal paths.
  *
  * On Linux only the ones that exist: bubblewrap denies a path by mounting over
@@ -510,6 +561,17 @@ function controlsOf(dir, platform, families = []) {
   if (git?.isDirectory())
     for (const f of [".git/hooks", ".git/config"])
       out.push({ path: join(dir, f), why: `${f}, run by git outside the sandbox`, ifPresent: true });
+  // What the config names instead: git runs its hooks from core.hooksPath when
+  // it is set (husky sets `.husky/_`), and core.fsmonitor when it is a program.
+  // Inside the territory those were writable — measured on a real checkout,
+  // `core.hooksPath = .githooks` with no `.githooks` yet: a role that writes
+  // `**` created `.githooks/pre-commit`, and the next commit outside ran it.
+  // Denied whether they exist or not on macOS: creating them is the point. On
+  // Linux only where they exist (bubblewrap creates a path to mount over it).
+  if (git)
+    for (const { key, path } of gitRunsFrom(dir, git))
+      if (platform !== "linux" || existsSync(path))
+        out.push({ path, why: `core.${key} in this repository's git config, run by git outside the sandbox` });
   /**
    * `.claude` whole, as one entry, rather than its seven control files.
    *
