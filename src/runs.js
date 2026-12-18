@@ -432,7 +432,7 @@ export function sameAcrossRuns(target, id) {
  */
 const EPHEMERAL = "tcp:<ephemeral>";
 const EPHEMERAL_WHY = "ports the system hands out (32768 and up), a different one in each run: most often a launcher's " +
-  "own probe that it did not declare with --expect-denied, seisin's canary in runs from before 0.9.0, or a server the " +
+  "own probe that it did not declare with --expect-denied, seisin's own canary probe in runs from before 0.9.0, or a server the " +
   "run started itself";
 function acrossKey(target, id) {
   const m = /^tcp:(\d{1,5})$/.exec(String(target));
