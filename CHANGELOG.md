@@ -10,6 +10,8 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.6 — 2026-12-18
+
 - **A run opened from Runs, or from a link to it, is put in view.** It was opened two screens down, under the
   role's header, with nothing saying where. The rows of a role's runs open from the keyboard (Enter or Space)
   as they do on a click, and say whether they are open.

@@ -6,12 +6,12 @@
     "url": "https://github.com/carlostapiacl/seisin",
     "source": "github"
   },
-  "version": "0.10.5",
+  "version": "0.10.6",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "seisin",
-      "version": "0.10.5",
+      "version": "0.10.6",
       "transport": {
         "type": "stdio"
       },
