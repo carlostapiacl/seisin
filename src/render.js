@@ -40,7 +40,14 @@ export const C =
 export const safe = (s) => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, "");
 
 export const out = (s) => process.stdout.write(s);
-export const err = (s) => process.stderr.write(s);
+/**
+ * stderr is its own stream. `C` is resolved on stdout, and `seisin run` prints
+ * its banner and its denials here: `seisin run x -- agent 2> run.log` filled the
+ * log with escape codes. Taken out when nobody watches this stream.
+ */
+const ERR_COLOR = Boolean(process.stderr.isTTY) && !process.env.NO_COLOR;
+export const ANSI = /\x1b\[[0-9;]*m/g;
+export const err = (s) => process.stderr.write(ERR_COLOR ? s : String(s).replace(ANSI, ""));
 
 /**
  * Settles once stdout and stderr have handed over all that was written to them.

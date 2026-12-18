@@ -303,3 +303,14 @@ test("the page offers the two families only, and previews before it saves", () =
   // Instructions cannot be toggled while nothing protects them.
   assert.match(js, /var idle = f === "instructions" && !prot;/);
 });
+
+test("every answer of the console says it is not to be framed, sniffed or named in a referrer", async (t) => {
+  const { base, auth } = await console_(t);
+  for (const r of [await fetch(base + "/"), await fetch(base + "/api/state", { headers: auth }), await fetch(base + "/api/state")]) {
+    assert.equal(r.headers.get("content-security-policy"), "frame-ancestors 'none'", r.url);
+    assert.equal(r.headers.get("x-frame-options"), "DENY");
+    assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(r.headers.get("referrer-policy"), "no-referrer");
+    await r.arrayBuffer();
+  }
+});

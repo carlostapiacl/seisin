@@ -30,6 +30,13 @@ import { scanRuns, warmRuns, runsView, runOf, runPolicy, filtersOf, isRunId, log
 export { causesOf } from "./views.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/** Sent with every answer (see the server). Exported for the test. */
+export const HEADERS = [
+  ["content-security-policy", "frame-ancestors 'none'"],
+  ["x-frame-options", "DENY"],
+  ["x-content-type-options", "nosniff"],
+  ["referrer-policy", "no-referrer"],
+];
 
 /**
  * `?since=<ISO date>`, or null for no filter. Anything that does not parse is
@@ -573,6 +580,10 @@ export function serve(configPath, port = 4178, { lockWaitMs = 10000, runsDir = n
   let warming = null;                   // the first read of runsDir, while it lasts
   let reading = null;                   // and how far it got: { done, total }
   const server = createServer(async (req, res) => {
+    // On every answer. The page is not to be framed by another one (it carries
+    // Grant and Decline), what it serves is not to be sniffed into another type,
+    // and following a link out of it says nothing about where it came from.
+    for (const [k, v] of HEADERS) res.setHeader(k, v);
     if (!hostOk(req, server.address()?.port)) {
       res.writeHead(403, { "content-type": "text/plain" });
       return res.end("wrong host");
