@@ -11,7 +11,7 @@ const say = out;
 import { measureSystemLog } from "../violations.js";
 import { join } from "node:path";
 import { settingsFor, runTmpFor } from "../srt-settings.js";
-import { weigh, DEFAULT_PROVIDERS } from "../sandboxes/index.js";
+import { weigh, explainAhead, DEFAULT_PROVIDERS } from "../sandboxes/index.js";
 import { runsRoot, TMP_NAME } from "../rundir.js";
 import { channelName } from "../spool.js";
 
@@ -33,7 +33,10 @@ export async function check(config, argv = []) {
   const role = argv.find((a) => !a.startsWith("-")) ?? null;
   const report = inspect(config, role, config.path);
   if (!json) out(renderReport(report, { verbose: argv.includes("--verbose") }));
-  if (config.sandbox?.provider || json) report.sandboxes = sandboxes(config, role, { quiet: json });
+  if (config.sandbox?.provider || json) {
+    const release = await explainAheadOf(config, role);
+    try { report.sandboxes = sandboxes(config, role, { quiet: json }); } finally { release(); }
+  }
   // What a flag asked for runs in --json too, quietly, and lands in the JSON:
   // skipping it answered "ok" about a check that never ran.
   if (argv.includes("--verify")) report.verify = await verify(config, role, argv.includes("--parallel"), { quiet: json });
@@ -80,16 +83,31 @@ const SYSTEM_LOG_SECONDS = 3;
  * can hold it" of a role every run held. Named, not made: check writes nothing. Printed only when `[sandbox] provider` is set: without it every role
  * runs under srt, as it always has, and there is nothing to choose.
  */
+/** The settings check weighs for a role, as a run would build them; throws as settingsFor does. */
+function checkSettings(config, role, platform) {
+  const sock = join(runsRoot(), "check", channelName(platform));
+  const tmp = runTmpFor({ config, role, theRun: { tmp: () => join(dirname(runsRoot()), TMP_NAME, "check") } });
+  return settingsFor(config, role, sock, false, { tmp });
+}
+
+/** Every role's `explain` started at once (four at a time) before sandboxes() reads them in order. */
+async function explainAheadOf(config, only, { platform = process.platform } = {}) {
+  const items = [];
+  for (const r of Object.values(config.roles)) {
+    if (only && r.name !== only) continue;
+    try { items.push({ settings: checkSettings(config, r.name, platform), role: r.name }); } catch {}
+  }
+  try { return await explainAhead(config, items, { platform }); } catch { return () => {}; }
+}
+
 export function sandboxes(config, only = null, { platform = process.platform, quiet = false } = {}) {
   const out = quiet ? () => {} : say;
-  const sock = join(runsRoot(), "check", channelName(platform));
   const rows = [];
   out(`\n${C.b}sandboxes${C.off} (${(config.sandbox?.provider ?? DEFAULT_PROVIDERS).join(" → ")})\n`);
   for (const r of Object.values(config.roles)) {
     if (only && r.name !== only) continue;
     let settings;
-    const tmp = runTmpFor({ config, role: r.name, theRun: { tmp: () => join(dirname(runsRoot()), TMP_NAME, "check") } });
-    try { settings = settingsFor(config, r.name, sock, false, { tmp }); } catch (e) { rows.push({ role: r.name, chosen: null, error: e.message }); continue; }
+    try { settings = checkSettings(config, r.name, platform); } catch (e) { rows.push({ role: r.name, chosen: null, error: e.message }); continue; }
     const { chosen, options } = weigh(config, settings, { platform, role: r.name });
     rows.push({ role: r.name, chosen: chosen?.sandbox.name ?? null, bin: chosen?.bin ?? null,
       options: options.map((o) => ({ name: o.sandbox.name, missing: o.missing, unmet: o.unmet, warnings: o.warnings })) });
@@ -108,11 +126,15 @@ export function sandboxes(config, only = null, { platform = process.platform, qu
   return rows;
 }
 
-/** `--version`'s first line from a sandbox binary, or null: what a launcher would otherwise parse itself. */
+/** `--version`'s first line from a sandbox binary, or null: what a launcher would otherwise parse itself. Once per binary. */
+const versions = new Map();
 function versionOf(bin) {
   if (!bin || bin === "(not looked up)") return null;
-  const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 5000 });
-  return r.status === 0 ? (r.stdout || "").split("\n")[0].trim() || null : null;
+  if (!versions.has(bin)) {
+    const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 5000 });
+    versions.set(bin, r.status === 0 ? (r.stdout || "").split("\n")[0].trim() || null : null);
+  }
+  return versions.get(bin);
 }
 
 /** `check --json`: the same answer as the text, for a program. */

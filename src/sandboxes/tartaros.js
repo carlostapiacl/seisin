@@ -16,12 +16,13 @@
  * so a role tartaros cannot hold is passed over before it starts (or `seisin
  * check` says so), and the canary still checks every run that it can.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import { join, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assessCheck } from "./command.js";
+import { assessCheck, assessCheckAsync } from "./command.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const TARTAROS_PACKAGE = "@carlostapiacl/tartaros";
@@ -103,6 +104,47 @@ export function supportsEgressLog(bin) {
   return egressLog.get(bin);
 }
 
+/**
+ * What tartaros said of a settings file, by the binary (its real path, inode,
+ * size and mtime) and the text of the settings.
+ */
+const EXPLAIN_FORMAT = 1;
+const explained = new Map();
+
+function binaryKey(bin, what) {
+  try {
+    const real = realpathSync(bin);
+    const st = statSync(real);
+    return createHash("sha256").update(`${EXPLAIN_FORMAT}\u0000${real}\u0000${st.ino}:${st.size}:${st.mtimeMs}\u0000${what}`).digest("hex");
+  } catch { return null; }
+}
+
+function explainKey(bin, file, normalize = []) {
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch { return null; }
+  for (const n of normalize) if (n) text = text.split(n).join("\u0000RUN\u0000");
+  return binaryKey(bin, `explain\u0000${process.platform}\u0000${text}`);
+}
+
+/**
+ * Ask tartaros about several files at once, at most `limit` at a time, so the
+ * answers are at hand when tartarosAssess asks for them. For `seisin check`:
+ * one `explain` per role, in turn, was most of what it took.
+ */
+export async function explainAll(jobs, { limit = 4 } = {}) {
+  const todo = jobs.map(({ bin, file }) => ({ bin, file, key: explainKey(bin, file) })).filter((j) => j.key && !explained.has(j.key));
+  const seen = new Set();
+  const queue = todo.filter((j) => !seen.has(j.key) && seen.add(j.key));
+  const keys = queue.map((j) => j.key);
+  const worker = async () => {
+    for (let j; (j = queue.shift());)
+      explained.set(j.key, await assessCheckAsync([j.bin, "explain", "--settings", "{policy}"], j.file, "tartaros"));
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, worker));
+  // Let go once read: a process that lives on (the console, the MCP) never answers from them later.
+  return () => { for (const k of keys) explained.delete(k); };
+}
+
 export function tartarosArgv(bin, file, inner, { role = null, machRegister = [], log = null } = {}) {
   // A browser role gets tartaros's browser grants — the shared memory, IOKit
   // classes and sysctls a headless Chromium dies without (f7edae1) — and a
@@ -125,6 +167,9 @@ export function tartarosArgv(bin, file, inner, { role = null, machRegister = [],
 /** What tartaros says of this file: what it cannot hold, and its warnings. Only asked of a binary that was found. */
 export function tartarosAssess(bin, file, { platform = process.platform } = {}) {
   if (platform !== "darwin" && platform !== "linux") return { unmet: [`tartaros runs on macOS and Linux, not ${platform}`], warnings: [] };
+  const key = platform === process.platform ? explainKey(bin, file) : null;
+  // An answer explainAll fetched for this caller, until it lets them go.
+  if (key && explained.has(key)) return explained.get(key);
   return assessCheck([bin, "explain", "--settings", "{policy}"], file, "tartaros");
 }
 

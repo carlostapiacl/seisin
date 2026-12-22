@@ -26,7 +26,7 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { srt, SRT_PACKAGE, SRT_VERSION } from "./srt.js";
 import { machOf } from "../browsers.js";
-import { tartaros } from "./tartaros.js";
+import { tartaros, explainAll } from "./tartaros.js";
 import { commandSandbox } from "./command.js";
 import { handoffExemptOf, handoffScratchOf } from "../handoff-exempt.js";
 import { trustedOnPath, trustedPath } from "../surface.js";
@@ -152,6 +152,39 @@ export function weigh(config, settings, { platform = process.platform, role = nu
     return { chosen, options };
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Before weigh() is asked about several roles: tartaros's `explain` for each,
+ * at most four at a time, so that weigh finds the answers waiting rather than
+ * starting one program after another. Only the first sandbox each role would
+ * be asked about, and only tartaros; anything else is asked by weigh as before.
+ * `items`: `[{ settings, role }]`. Returns what lets the answers go, once read.
+ */
+export async function explainAhead(config, items, { platform = process.platform, limit = 4 } = {}) {
+  const none = () => {};
+  const [first] = sandboxesOf(config);
+  if (!first || first.name !== "tartaros" || platform !== process.platform) return none;
+  const bin = first.locate();
+  if (!bin) return none;
+  const scratch = mkdtempSync(join(tmpdir(), "seisin-ahead-"));
+  try {
+    const jobs = items.map(({ settings, role }, i) => {
+      const own = settingsOf(first, settings, {
+        machRegister: role ? machOf(config.roles?.[role]).register : [],
+        handoffExempt: role ? handoffExemptOf(config, role) : [],
+        handoffScratch: handoffScratchOf(config),
+        requests: role ? (config.roles?.[role]?.requests ?? []) : [],
+      });
+      // As weigh writes it, so the text is the same and so is the answer's key.
+      const file = join(scratch, `settings-${i}.json`);
+      writeFileSync(file, JSON.stringify(own, null, 2), { mode: 0o600 });
+      return { bin, file };
+    });
+    return await explainAll(jobs, { limit });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
