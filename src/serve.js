@@ -484,7 +484,8 @@ function declineAll(configPath, { keys, reason }) {
  */
 function runsBody(dir, query) {
   const filters = filtersOf(query);
-  const scanned = scanRuns(dir);
+  // A window reads only the runs that may be in it (runs.js scanRuns).
+  const scanned = scanRuns(dir, { since: filters.since });
   // The minute too: what is new and the trend's days move with the clock (runs.js attentionOf).
   const k = `${JSON.stringify(filters)}|${scanned.sig}|${Math.floor(Date.now() / 60_000)}`;
   return runsMemo.get(k) ?? remember(runsMemo, k, {

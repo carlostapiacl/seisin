@@ -28,7 +28,7 @@
  * only if the boundary held. A provider that ignores the file fails there.
  */
 import { existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join, delimiter, isAbsolute, basename } from "node:path";
 import { resolveExecutable, trustedPath } from "../surface.js";
 
@@ -57,6 +57,29 @@ const withPolicy = (args, file) => args.map((a) => a.split(POLICY_PLACEHOLDER).j
  */
 export function assessCheck(argv, file, label, { env = undefined } = {}) {
   const r = spawnSync(argv[0], withPolicy(argv.slice(1), file), { env, encoding: "utf8", timeout: CHECK_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] });
+  return verdictOf(r, argv, label);
+}
+
+/**
+ * The same question, without holding the process: for `seisin check`, which
+ * asks it of every role and waited for each in turn (22 roles, ~0.7 s of a
+ * 2.2 s check). Same timeout, same answer.
+ */
+export function assessCheckAsync(argv, file, label, { env = undefined } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(argv[0], withPolicy(argv.slice(1), file), { env, stdio: ["ignore", "pipe", "pipe"] }); }
+    catch (error) { return resolve(verdictOf({ error, stdout: "", stderr: "" }, argv, label)); }
+    let stdout = "", stderr = "", error = null;
+    child.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
+    child.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+    const timer = setTimeout(() => { error = Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }); child.kill("SIGTERM"); }, CHECK_TIMEOUT_MS);
+    child.on("error", (e) => { error ??= e; });
+    child.on("close", (status, signal) => { clearTimeout(timer); resolve(verdictOf({ status, signal, stdout, stderr, error }, argv, label)); });
+  });
+}
+
+function verdictOf(r, argv, label) {
   // Its own name off the front: "mybox: no domains" reads twice after "mybox says".
   // stdout before stderr, so a report on stdout does not bury a refusal on stderr.
   const self = `${basename(argv[0])}:`;

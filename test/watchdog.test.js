@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { CLI, boxed, sandboxSkip } from "./_tmp.js";
-import { follow, alive } from "../src/watchdog.js";
+import { follow, alive, processTable, tableSource } from "../src/watchdog.js";
 
 const skip = sandboxSkip();
 const up = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -21,6 +21,44 @@ test("what is followed goes down by parent, and a pid handed to another process 
   const later = [{ pid: 11, ppid: 1, start: "other" }, { pid: 12, ppid: 1, start: "c" }];
   follow(known, later);
   assert.deepEqual(alive(known, later), [12]);
+});
+
+const tableOf = (source) => new Promise((r) => source.table(r));
+
+test("macOS: the table from proc_info is the one ps gives, for every process it lists", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
+  const source = tableSource();
+  try {
+    const mine = await tableOf(source);
+    assert.equal(source.mode, "proc_info", "the lister was not trusted");
+    const ps = new Map((await tableOf({ table: processTable })).map((r) => [r.pid, r]));
+    const self = mine.find((r) => r.pid === process.pid);
+    assert.deepEqual(self, ps.get(process.pid));
+    assert.equal(self.ppid, process.ppid);
+    // Processes come and go between the two reads: the ones in both agree.
+    const both = mine.filter((r) => ps.has(r.pid));
+    assert.ok(both.length > 10);
+    for (const r of both) assert.deepEqual(r, ps.get(r.pid), `pid ${r.pid}`);
+  } finally { source.close(); }
+});
+
+test("a lister that does not show itself as the watchdog's child is not trusted: the table comes from ps", async () => {
+  let closed = false;
+  const lying = { pid: 999999, table: (done) => done([{ pid: 1, ppid: 0, start: "0" }]), close() { closed = true; } };
+  const source = tableSource({ platform: "darwin", lister: lying });
+  const rows = await tableOf(source);
+  assert.equal(source.mode, "ps");
+  assert.ok(closed, "the lister was left running");
+  assert.ok(rows.some((r) => r.pid === process.pid), "the table did not come from ps");
+  // And one that dies later is dropped the same way, with nobody lost: the same start either way.
+  let n = 0;
+  const dying = { pid: process.pid, table: (done) => (n++ ? done(null) : done(stubSelf())), close() {} };
+  const stubSelf = () => [{ pid: process.pid, ppid: process.pid, start: "1" }];
+  const s2 = tableSource({ platform: "darwin", lister: dying, self: process.pid });
+  await tableOf(s2);
+  assert.equal(s2.mode, "proc_info");
+  const after = await tableOf(s2);
+  assert.equal(s2.mode, "ps");
+  assert.ok(after.some((r) => r.pid === process.pid));
 });
 
 function start(script) {
@@ -50,6 +88,35 @@ test("SIGKILL to seisin's group: the agent and a child in its own session die", 
   } finally {
     killGroup(run);
     for (const p of [...sleepers(own), ...sleepers(session)]) try { process.kill(p, "SIGKILL"); } catch {}
+  }
+});
+
+test("SIGKILL to seisin alone: the agent, its tree and the kernel's log stream die", { skip }, async () => {
+  const own = 60000 + (process.pid % 9000);
+  const { run } = start(`/bin/sleep ${own} & wait`);
+  let stream = null, lister = null;
+  try {
+    assert.ok(await until(() => sleepers(own).length > 0, 20000), "the run did not start");
+    assert.ok(await until(() => watchdogOf(run) !== "", 5000), "no watchdog");
+    const dog = Number(watchdogOf(run).split("\n")[0]);
+    if (process.platform === "darwin") {
+      stream = Number(spawnSync("pgrep", ["-P", String(run.pid), "-f", "log stream"], { encoding: "utf8" }).stdout.trim().split("\n")[0]) || null;
+      assert.ok(stream, "no log stream under the run");
+      // The watchdog reads the table through its lister, not ps.
+      lister = Number(spawnSync("pgrep", ["-P", String(dog), "perl"], { encoding: "utf8" }).stdout.trim()) || null;
+      assert.ok(lister, "the watchdog has no proc_info lister");
+    }
+    await new Promise((r) => setTimeout(r, 2500));         // one scan of the tree
+    // Only seisin: its group (the log stream with it) is left as it was.
+    process.kill(run.pid, "SIGKILL");
+    assert.ok(await until(() => sleepers(own).length === 0), "the agent outlived seisin");
+    if (stream) assert.ok(await until(() => !up(stream)), "the log stream outlived seisin");
+    assert.ok(await until(() => !up(dog), 5000), "the watchdog stayed behind");
+    if (lister) assert.ok(await until(() => !up(lister), 5000), "the lister stayed behind");
+  } finally {
+    killGroup(run);
+    for (const p of sleepers(own)) try { process.kill(p, "SIGKILL"); } catch {}
+    if (stream && up(stream)) try { process.kill(stream, "SIGKILL"); } catch {}
   }
 });
 

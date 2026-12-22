@@ -26,7 +26,7 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { srt, SRT_PACKAGE, SRT_VERSION } from "./srt.js";
 import { machOf } from "../browsers.js";
-import { tartaros } from "./tartaros.js";
+import { tartaros, explainAll } from "./tartaros.js";
 import { commandSandbox } from "./command.js";
 import { handoffExemptOf, handoffScratchOf } from "../handoff-exempt.js";
 import { trustedOnPath, trustedPath } from "../surface.js";
@@ -80,7 +80,7 @@ function declared(n, config) {
  * one, otherwise a copy in a temp directory of its own, removed after. Only a
  * sandbox that was found is asked; one that was not is passed over as missing.
  */
-export function weigh(config, settings, { platform = process.platform, role = null, locate = true, file = null } = {}) {
+export function weigh(config, settings, { platform = process.platform, role = null, locate = true, file = null, cache = null, normalize = [] } = {}) {
   const list = sandboxesOf(config);
   const register = role ? machOf(config.roles?.[role]).register : [];
   const exempt = role ? handoffExemptOf(config, role) : [];
@@ -106,7 +106,7 @@ export function weigh(config, settings, { platform = process.platform, role = nu
       if (settled) return { sandbox, bin, unmet: [], warnings: [], notAsked: true, missing: bin ? null : sandbox.missing() };
       const own = settingsOf(sandbox, settings, { machRegister: register, handoffExempt: exempt, handoffScratch: scratchRoots, requests });
       const asked = sandbox.asksFile && locate && bin;
-      const ctx = { platform, role, bin, file: asked ? fileFor(own) : null };
+      const ctx = { platform, role, bin, file: asked ? fileFor(own) : null, cache, normalize };
       const { unmet, warnings } = sandbox.asksFile && !asked ? { unmet: [], warnings: [] }
         : sandbox.assess ? sandbox.assess(own, ctx) : { unmet: sandbox.unmet(own, ctx), warnings: [] };
       // `browsers`: a Mach service to register. srt's schema has no field for it
@@ -156,6 +156,39 @@ export function weigh(config, settings, { platform = process.platform, role = nu
 }
 
 /**
+ * Before weigh() is asked about several roles: tartaros's `explain` for each,
+ * at most four at a time, so that weigh finds the answers waiting rather than
+ * starting one program after another. Only the first sandbox each role would
+ * be asked about, and only tartaros; anything else is asked by weigh as before.
+ * `items`: `[{ settings, role }]`. Returns what lets the answers go, once read.
+ */
+export async function explainAhead(config, items, { platform = process.platform, limit = 4 } = {}) {
+  const none = () => {};
+  const [first] = sandboxesOf(config);
+  if (!first || first.name !== "tartaros" || platform !== process.platform) return none;
+  const bin = first.locate();
+  if (!bin) return none;
+  const scratch = mkdtempSync(join(tmpdir(), "seisin-ahead-"));
+  try {
+    const jobs = items.map(({ settings, role }, i) => {
+      const own = settingsOf(first, settings, {
+        machRegister: role ? machOf(config.roles?.[role]).register : [],
+        handoffExempt: role ? handoffExemptOf(config, role) : [],
+        handoffScratch: handoffScratchOf(config),
+        requests: role ? (config.roles?.[role]?.requests ?? []) : [],
+      });
+      // As weigh writes it, so the text is the same and so is the answer's key.
+      const file = join(scratch, `settings-${i}.json`);
+      writeFileSync(file, JSON.stringify(own, null, 2), { mode: 0o600 });
+      return { bin, file };
+    });
+    return await explainAll(jobs, { limit });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
  * The settings as this sandbox is handed them: as generated, or with what it
  * takes in its own field (tartaros: network.allowMachRegister). The same
  * object when nothing changes, so a caller can tell.
@@ -165,8 +198,8 @@ export function settingsOf(sandbox, settings, ctx) {
 }
 
 /** The sandbox and binary for one run, or an Error that says why each was passed over. */
-export function chooseSandbox(config, settings, { platform = process.platform, role = null, file = null } = {}) {
-  const { chosen, options } = weigh(config, settings, { platform, role, file });
+export function chooseSandbox(config, settings, { platform = process.platform, role = null, file = null, cache = null, normalize = [] } = {}) {
+  const { chosen, options } = weigh(config, settings, { platform, role, file, cache, normalize });
   if (chosen) return { sandbox: chosen.sandbox, bin: chosen.bin, options };
   // The one sandbox there is, missing: said exactly as it always was.
   if (options.length === 1 && options[0].missing)

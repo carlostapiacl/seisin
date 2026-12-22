@@ -10,6 +10,33 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.8 — 2026-12-22
+
+Measured on a Mac with a load average of 20 to 90 from other work; each figure was taken against 0.10.7 in
+the same batch.
+
+- **The run's watchdog no longer runs `ps` every two seconds on macOS.** With ~870 processes each `ps` cost
+  ~90 ms of CPU, and the watchdog lives as long as the run: 2.15 s of CPU a minute, now ~0.5 s with its perl (one look at the
+  table, ~8 ms). It reads the process table from the kernel through proc_info(2), with a perl that ships with
+  macOS kept running for the run, and goes back to `ps` if that perl is missing or its first answer does not
+  show itself. A SIGKILL to seisin still kills the agent and its tree.
+- **A SIGKILL to seisin no longer leaves the kernel's `log stream` behind.** With the stricter predicate of
+  0.10.5 it seldom writes, so it seldom learned its reader was gone (alive 37 s after a `kill -9` of seisin).
+  The watchdog now kills it with the tree.
+- **`seisin attention`, `seisin ui --runs` and the MCP's `seisin_attention` read only the runs a window can
+  hold, and keep what each run comes to on disk.** Over a copy of a pilot's 12,501 runs:
+  `attention --since 24h` 51 s → 1.8 s, and 0.5 s once the summaries are kept; the MCP's first call 84 s →
+  3 s (`since 24h`) or 11 s (every run, kept); the console's first `/api/runs` 87 s → 11.5 s, and its memory
+  1.2 GB → 0.7 GB. The answers are the same, compared field by field. The summaries live in seisin's runs
+  root (`$TMPDIR/snr/.cache/`, private, shut to every sandboxed run), keyed by the stats of each run's files,
+  the format and the seisin version; `SEISIN_RUNS_CACHE=off` keeps them in memory. With a window, the counts
+  beside each filter are over the runs in it (docs/runs.md).
+- **`seisin check` asks tartaros about every role at once**, four at a time, and its version once per binary
+  (22 roles: 1.6 s → 1.4 s; most of what is left is working out the settings).
+- **`seisin run` keeps tartaros's yes to a role's settings between runs** (`explain` ~54 ms and `--help`
+  ~16 ms a run): 1.01 s → 0.93 s. A no is asked again every time; a kept yes that would be a no today still
+  fails closed, because `tartaros run` refuses the same file. The canary runs in every run, as before.
+
 ## 0.10.7 — 2026-12-22
 
 - **Runs under tartaros 0.1.0-alpha.38.** On Linux its trust-handoff guard no longer runs out of file descriptors
