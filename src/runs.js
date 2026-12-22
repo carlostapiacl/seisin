@@ -18,9 +18,12 @@
  * seconds over hundreds of runs re-reads a directory listing and some stats,
  * not every log.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadConfig, policyId } from "./config.js";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { runsRoot } from "./rundir.js";
+import { loadConfig, policyId, parseJsonPolicy } from "./config.js";
 import { stateDir } from "./state.js";
 import { read } from "./log.js";
 import { pending } from "./requests.js";
@@ -53,9 +56,12 @@ export function isRunId(id) {
   return typeof id === "string" && RUN_ID.test(id) && id !== "." && id !== "..";
 }
 
-function statSig(p) {
-  try { const s = statSync(p); return `${s.ino}:${s.size}:${s.mtimeMs}`; } catch { return "-"; }
+// No exception for a file that is not there: three of a run's seven usually are not, and
+// throwing for them was most of the time a warm read of 12,465 runs took.
+function statOf(p) {
+  try { return statSync(p, { throwIfNoEntry: false }) ?? null; } catch { return null; }
 }
+const sigOf = (st) => (st ? `${st.ino}:${st.size}:${st.mtimeMs}` : "-");
 
 /** The run folders under `dir`, by name; a file or a name that is not a run id is skipped. */
 export function runFolders(dir) {
@@ -83,21 +89,36 @@ export function runPolicy(dir, id) {
 }
 
 /**
- * What a run's summary is made from, as stats only: the policy, run.json, the
- * queue, the current log and the `.seisin/` directory itself, whose mtime
- * moves when a segment is rotated in or out. No directory is listed: six
- * hundred `readdir`s were most of a warm poll (~0.7 s).
+ * What a run's summary is made from, as stats only: the policy (either name, or
+ * the folder of the ones it held under, whose mtime moves when one is added),
+ * run.json, the queue, the current log and the `.seisin/` directory itself,
+ * whose mtime moves when a segment is rotated in or out. No directory is
+ * listed: six hundred `readdir`s were most of a warm poll (~0.7 s), and the one
+ * runPolicy made in each run was 9 s of a cold read of 12,465.
+ *
+ * `latest` is the last time the run's own record moved (its log or run.json):
+ * a run whose record was last written before a window opened did not start in
+ * it. Its start is the log's first line or what run.json says, and neither was
+ * written after the file that holds it.
  */
-function signatureOf(dir, id) {
+function signatureOf(dir, id, from = NaN) {
   const root = join(dir, id);
   const log = logPath(root);
-  return [
-    statSig(runPolicy(dir, id)),
-    statSig(join(root, "run.json")),
-    statSig(requestsPath(root)),
-    statSig(log),
-    statSig(dirname(log)),
+  const meta = statOf(join(root, "run.json"));
+  const logSt = statOf(log);
+  const latest = Math.max(meta?.mtimeMs ?? -Infinity, logSt?.mtimeMs ?? -Infinity);
+  // Out of the window: the other five are not asked for.
+  if (latest < from) return { sig: null, latest };
+  const sig = [
+    sigOf(statOf(join(root, "seisin.toml"))),
+    sigOf(statOf(join(root, "seisin.json"))),
+    sigOf(statOf(join(root, STATE_DIR, "policies"))),
+    sigOf(meta),
+    sigOf(statOf(requestsPath(root))),
+    sigOf(logSt),
+    sigOf(statOf(dirname(log))),
   ].join("|");
+  return { sig, latest };
 }
 
 /** run.json, the launcher's word on the run — or null when it is missing or not JSON. */
@@ -140,7 +161,7 @@ function summarize(dir, id) {
     meta: meta !== null,
   };
   let cfg;
-  try { cfg = loadConfig(runPolicy(dir, id), undefined, { root: join(dir, id) }); }
+  try { cfg = policyOf(runPolicy(dir, id), join(dir, id)); }
   catch (e) {
     return { ...base, outcome: "unread", error: e.code === "ENOENT" ? "no seisin.toml (or seisin.json) in this run's folder" : e.message,
       roles: [], denied: 0, byKind: {}, byClass: Object.fromEntries(CLASSES.map((c) => [c, 0])), expected: 0, retried: 0, causes: [], hosts: [], entries: 0, canary: null, dropped: 0, recovered: 0, incomplete: false,
@@ -311,8 +332,112 @@ function digestLines(all, id, classes) {
   };
 }
 
+/**
+ * A run's policy, parsed once per text: a launcher writes the same policy into
+ * thousands of runs, and reading it again for each was 23 s of a cold read of
+ * 12,465 (a third of it), most of that parseJsonPolicy. The root differs from
+ * run to run (it is the run's folder), so what is kept is the parse, and each
+ * run gets its config made from a copy of it: loadConfig changes what it is
+ * given. A JSON policy only; a TOML one is read as before.
+ */
+const parses = new Map();
+function policyOf(path, root) {
+  const text = readFileSync(path, "utf8");
+  if (!path.endsWith(".json")) return loadConfig(path, text, { root });
+  const key = createHash("sha256").update(text).digest("hex");
+  let got = parses.get(key);
+  if (!got) {
+    try { got = { parsed: parseJsonPolicy(text, path) }; } catch (e) { got = { error: e }; }
+    parses.set(key, got);
+    while (parses.size > 256) parses.delete(parses.keys().next().value);
+  }
+  // The same error the parse gave, with this run's path in it.
+  if (got.error) return loadConfig(path, text, { root });
+  return loadConfig(path, text, { root, parsedJson: copyTable(got.parsed) });
+}
+
+/** A deep copy that keeps every table without a prototype, as the parser made it. */
+function copyTable(v) {
+  if (Array.isArray(v)) return v.map(copyTable);
+  if (v && typeof v === "object") {
+    const t = Object.create(null);
+    for (const k of Object.keys(v)) t[k] = copyTable(v[k]);
+    return t;
+  }
+  return v;
+}
+
 /** Summaries kept by run id, with the signature they were made from. */
 const cache = new Map();
+
+/** What this seisin is, for the summaries it keeps on disk: another version may summarize differently. */
+const SEISIN = (() => {
+  try { return JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8")).version; }
+  catch { return "?"; }
+})();
+/** The shape of a summary on disk. Moved by hand when digest() changes what it writes. */
+export const SUMMARY_FORMAT = 1;
+
+/**
+ * Where the summaries of the runs under `dir` are kept between processes: in
+ * seisin's own runs root (rundir.js), private to this user and shut to every
+ * sandboxed run, so no agent can write what the console will say about a run.
+ * Not in the runs directory, which is the launcher's archive and stays read
+ * only, and not in a repository's `.seisin/`: a launcher gives every run one of
+ * its own, and `--runs` has none. Each `seisin mcp`, the console and `seisin
+ * attention` read the same ones: the first to read a run pays for it.
+ *
+ * `SEISIN_RUNS_CACHE=off` keeps them in memory only. A place that cannot be
+ * made is the same thing, said by nobody: the cache is allowed to fail.
+ */
+const diskDirs = new Map();
+export function summaryCacheDir(dir) {
+  if (process.env.SEISIN_RUNS_CACHE === "off") return null;
+  if (diskDirs.has(dir)) return diskDirs.get(dir);
+  let at = null;
+  try {
+    const key = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 24);
+    at = join(runsRoot(), ".cache", `runs-v${SUMMARY_FORMAT}`, key);
+    mkdirSync(at, { recursive: true, mode: 0o700 });
+  } catch { at = null; }
+  diskDirs.set(dir, at);
+  return at;
+}
+
+function fromDisk(at, id, sig) {
+  if (!at) return null;
+  try {
+    const kept = JSON.parse(readFileSync(join(at, `${id}.json`), "utf8"));
+    return kept?.format === SUMMARY_FORMAT && kept.seisin === SEISIN && kept.sig === sig && kept.summary ? kept.summary : null;
+  } catch { return null; }
+}
+
+function toDisk(at, id, sig, summary) {
+  if (!at) return;
+  try {
+    const tmp = join(at, `.${id}.${process.pid}.tmp`);
+    writeFileSync(tmp, JSON.stringify({ format: SUMMARY_FORMAT, seisin: SEISIN, sig, summary }), { mode: 0o600 });
+    renameSync(tmp, join(at, `${id}.json`));
+  } catch {}
+}
+
+/**
+ * One run's summary: from memory, from disk, or worked out (and kept in both).
+ * A summary read back from disk is the one that was written, through JSON: it
+ * is what digest() returns, which is plain data.
+ */
+function summaryOf(dir, id, sig, at = summaryCacheDir(dir)) {
+  const k = `${dir}\u0000${id}`;
+  const hit = cache.get(k);
+  if (hit && hit.sig === sig) return hit.summary;
+  let summary = fromDisk(at, id, sig);
+  if (!summary) {
+    summary = JSON.parse(JSON.stringify(summarize(dir, id)));
+    toDisk(at, id, sig, summary);
+  }
+  cache.set(k, { sig, summary });
+  return summary;
+}
 
 /**
  * The first read of a directory, a little at a time.
@@ -328,18 +453,14 @@ const cache = new Map();
 export function warmRuns(dir, { sliceMs = 25 } = {}) {
   let ids = [];
   try { ids = runFolders(dir); } catch {}
+  const at = summaryCacheDir(dir);
   const progress = { done: 0, total: ids.length };
   const done = new Promise((ok) => {
     const step = () => {
       const until = Date.now() + sliceMs;
       do {
         const id = ids[progress.done++];
-        try {
-          const sig = signatureOf(dir, id);
-          const k = `${dir}\u0000${id}`;
-          const hit = cache.get(k);
-          if (!hit || hit.sig !== sig) cache.set(k, { sig, summary: summarize(dir, id) });
-        } catch {}
+        try { summaryOf(dir, id, signatureOf(dir, id).sig, at); } catch {}
       } while (progress.done < ids.length && Date.now() < until);
       if (progress.done < ids.length) setImmediate(step);
       else ok(progress);
@@ -350,23 +471,29 @@ export function warmRuns(dir, { sliceMs = 25 } = {}) {
   return Object.assign(done, { progress });
 }
 
-/** Every run under `dir`, summarized, re-read only where a file moved. */
-export function scanRuns(dir) {
+/**
+ * Every run under `dir`, summarized, re-read only where a file moved.
+ *
+ * `since` (an ISO instant): only the runs that may have started at or after
+ * it. A run whose record was last written before it is not read at all, so a
+ * day's window over a year of runs reads a day of them; `total` still counts
+ * every folder. The exact test on the start is matches(), on what is returned.
+ */
+export function scanRuns(dir, { since = null } = {}) {
   const ids = runFolders(dir);
   const seen = new Set(ids);
   for (const k of cache.keys()) if (k.startsWith(`${dir}\u0000`) && !seen.has(k.slice(dir.length + 1))) cache.delete(k);
+  const from = since ? Date.parse(since) : NaN;
+  const at = summaryCacheDir(dir);
   const sigs = [];
-  const runs = ids.map((id) => {
-    const sig = signatureOf(dir, id);
+  const runs = [];
+  for (const id of ids) {
+    const { sig, latest } = signatureOf(dir, id, from);
+    if (latest < from) continue;
     sigs.push(`${id}=${sig}`);
-    const k = `${dir}\u0000${id}`;
-    const hit = cache.get(k);
-    if (hit && hit.sig === sig) return hit.summary;
-    const summary = summarize(dir, id);
-    cache.set(k, { sig, summary });
-    return summary;
-  });
-  return { runs, sig: sigs.join("\n") };
+    runs.push(summaryOf(dir, id, sig, at));
+  }
+  return { runs, sig: sigs.join("\n"), total: ids.length };
 }
 
 /** The filters the global view takes, from a query string. Unknown keys are ignored. */
@@ -604,7 +731,7 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 /** The global view: the runs that pass the filters, newest first, and what they add up to. */
 const views = new Map();
 
-export function runsView(dir, filters = {}, { scanned = scanRuns(dir), limit = ATTENTION_SHOWN } = {}) {
+export function runsView(dir, filters = {}, { scanned = scanRuns(dir, { since: filters.since }), limit = ATTENTION_SHOWN } = {}) {
   // The same runs and the same filters are the same answer: the poll asks
   // every two seconds, and summing the causes of six hundred runs was most
   // of what it cost once the runs themselves were remembered.
@@ -612,7 +739,7 @@ export function runsView(dir, filters = {}, { scanned = scanRuns(dir), limit = A
   const key = `${dir}\u0000${JSON.stringify(filters)}\u0000${scanned.sig}\u0000${Math.floor(Date.now() / 60_000)}\u0000${limit}`;
   const hit = views.get(key);
   if (hit) return hit;
-  const view = viewOf(dir, filters, scanned.runs, { limit });
+  const view = viewOf(dir, filters, scanned.runs, { limit, total: scanned.total });
   views.set(key, view);
   while (views.size > 8) views.delete(views.keys().next().value);
   return view;
@@ -663,7 +790,7 @@ function rolesOf(base, now, policyDefs = null) {
   }).sort((a, b) => (!a.def) - (!b.def) || b.needs - a.needs || b.runs - a.runs || a.name.localeCompare(b.name));
 }
 
-function viewOf(dir, filters, every, { now = Date.now(), defs = null, limit = ATTENTION_SHOWN } = {}) {
+function viewOf(dir, filters, every, { now = Date.now(), defs = null, limit = ATTENTION_SHOWN, total = every.length } = {}) {
   const { srole, ...rest } = filters;
   const base = every.filter((r) => matches(r, rest));
   const sliced = srole ? every.map((r) => sliceTo(r, srole)).filter(Boolean) : every;
@@ -683,7 +810,8 @@ function viewOf(dir, filters, every, { now = Date.now(), defs = null, limit = AT
     mode: "runs",
     dir,
     filters,
-    total: every.length,
+    total,
+    // Over the runs read: with a window, the runs that may be in it (scanRuns).
     facets: facetsOf(every),
     totals,
     attention: attentionOf(shown, causes, { now, limit }),
@@ -819,7 +947,7 @@ export function runTimeline(dir, id, role) {
   if (!isRunId(id)) throw Object.assign(new Error(`not a run id: ${JSON.stringify(id)}`), { status: 400 });
   if (!runFolders(dir).includes(id)) throw Object.assign(new Error(`no run ${id} in ${dir}`), { status: 404 });
   let cfg = null;
-  try { cfg = loadConfig(runPolicy(dir, id), undefined, { root: join(dir, id) }); } catch {}
+  try { cfg = policyOf(runPolicy(dir, id), join(dir, id)); } catch {}
   // The folder is the run: every line of its log is this run, whatever label its lines carry.
   const t = timelineOf(read(logPath(join(dir, id))).map((e) => ({ ...e, run: id })), id, role, cfg, { heldFrom: cfg ? "run" : null });
   // What the run asked for and was not given: asked for where it was launched,
@@ -833,7 +961,6 @@ export function runTimeline(dir, id, role) {
 export function runOf(dir, id) {
   if (!isRunId(id)) throw Object.assign(new Error(`not a run id: ${JSON.stringify(id)}`), { status: 400 });
   if (!runFolders(dir).includes(id)) throw Object.assign(new Error(`no run ${id} in ${dir}`), { status: 404 });
-  const { runs } = scanRuns(dir);
-  const r = runs.find((x) => x.id === id);
+  const r = summaryOf(dir, id, signatureOf(dir, id).sig);
   return { ...r, causes: r.causes.slice(0, RUN_CAUSES) };
 }

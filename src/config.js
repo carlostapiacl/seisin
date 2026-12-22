@@ -117,10 +117,12 @@ export function policyId(config) {
  * settings file rather than falling back to a permissive default, and seisin
  * matches that: a permission tool that guesses is worse than no permission tool.
  */
-export function loadConfig(path, text = readFileSync(path, "utf8"), { root = null } = {}) {
+export function loadConfig(path, text = readFileSync(path, "utf8"), { root = null, parsedJson = null } = {}) {
   // `text` lets a caller validate an edit before writing it — the console
   // previews a policy that does not exist on disk yet, against the real root.
-  const parsed = String(path).endsWith(".json") ? parseJsonPolicy(text, path) : parseToml(text);
+  // `parsedJson`: what parseJsonPolicy made of this very text, a copy of its own
+  // (runs.js reads one policy for thousands of runs; what follows changes it).
+  const parsed = String(path).endsWith(".json") ? (parsedJson ?? parseJsonPolicy(text, path)) : parseToml(text);
   checkShape(parsed, SHAPE, "", path, LINES.get(parsed));
   // `--var`: what a role names and this process was given. What nobody gave is
   // left out here, and `check` says so; `seisin run` refuses it (narrow.js).

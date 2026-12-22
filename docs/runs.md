@@ -282,3 +282,29 @@ Measured again on 2026-11-27 with 1,137 runs, 101 MB, on a machine running a pil
 took 20 to 60 s. It is done a slice at a time, so the page loads at once and says how far the
 read got ("Reading the runs: 383 of 1,141…"); `/api/info` carries the same count as `reading`
 while it lasts, and only `/api/runs` waits for it.
+
+Measured again on 2026-12-22 with a copy of a pilot's 12,501 runs (811 MB, macOS, Node 24, a load
+average of 10 to 33 from other work). Before 0.10.8 every reader summarized every run and applied
+`--since` after: `seisin attention --since 24h` took **51 s** (and 75 s, measured that morning
+under a heavier load), an MCP's first `seisin_attention` 84 s. Three changes:
+
+- **A window reads only the runs written in it.** A run whose log and `run.json` were both last
+  written before `--since` (or `?since=`, or the MCP's `since`) did not start in it: its start is
+  the log's first line or what `run.json` says, and neither was written after the file that holds
+  it. Two stats a run, and nothing more for those. `total` still counts every folder; the
+  filters' counts (`facets`) are over the runs read.
+- **What a run comes to is kept on disk**, keyed by the stats of its files and by the format and
+  the seisin version that wrote it, in seisin's own runs root (`$TMPDIR/snr/.cache/`, private to
+  the user and shut to every sandboxed run), never in the runs directory, which stays read only.
+  Each `seisin mcp`, the console and `seisin attention` share it: the first to read a run pays
+  for it. `SEISIN_RUNS_CACHE=off` keeps it in memory only. 136 MB for the 12,501.
+- **A policy the runs share is parsed once.** It was a third of a cold read.
+
+| over 12,501 runs | before | 0.10.8 |
+|---|---|---|
+| `attention --since 24h` (653 runs in it), nothing kept on disk | 51 s | 1.8 s |
+| the same, kept on disk | — | 0.5 s |
+| `attention`, every run, nothing kept | — | 61 s (once) |
+| `attention`, every run, kept | — | 3.3–5 s |
+
+The results are the same as before, compared field by field over the 653 runs of the window.
