@@ -473,6 +473,8 @@ export function watchDenials(onDeny, { pid = null, argv = null, platform = proce
     available: true,
     reason: null,
     stats,
+    // For the run's watchdog: a SIGKILL to seisin must not leave this running (watchdog.js).
+    pid: child.pid ?? null,
 
     attributeTo(childPid) {
       attribution.attributeTo(childPid);

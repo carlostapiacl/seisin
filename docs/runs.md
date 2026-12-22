@@ -225,7 +225,8 @@ The agent is told the same: `--only` left it out of this run, no grant changes t
 A SIGTERM or SIGHUP is passed on to the agent. A SIGKILL runs no handler, and the agent has a process group of its own,
 so a kill of seisin's group does not reach it. A small process outside the group and the sandbox holds a pipe from the
 run, and if the pipe closes without the run having said it finished, it kills what it has followed from the runtime
-down by parent pid, a child in its own session included.
+down by parent pid, a child in its own session included, and the `log stream` that was reading the kernel's denials
+for the run (before 0.10.8 a SIGKILL to seisin alone left that stream running, measured alive 37 s later).
 
 It looks at the process table every two seconds. On macOS it reads it from the kernel through proc_info(2), with a
 perl that ships with the system kept running for the whole run: about 8 ms of CPU a look, where `ps` cost ~90 ms

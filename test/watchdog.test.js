@@ -91,6 +91,35 @@ test("SIGKILL to seisin's group: the agent and a child in its own session die", 
   }
 });
 
+test("SIGKILL to seisin alone: the agent, its tree and the kernel's log stream die", { skip }, async () => {
+  const own = 60000 + (process.pid % 9000);
+  const { run } = start(`/bin/sleep ${own} & wait`);
+  let stream = null, lister = null;
+  try {
+    assert.ok(await until(() => sleepers(own).length > 0, 20000), "the run did not start");
+    assert.ok(await until(() => watchdogOf(run) !== "", 5000), "no watchdog");
+    const dog = Number(watchdogOf(run).split("\n")[0]);
+    if (process.platform === "darwin") {
+      stream = Number(spawnSync("pgrep", ["-P", String(run.pid), "-f", "log stream"], { encoding: "utf8" }).stdout.trim().split("\n")[0]) || null;
+      assert.ok(stream, "no log stream under the run");
+      // The watchdog reads the table through its lister, not ps.
+      lister = Number(spawnSync("pgrep", ["-P", String(dog), "perl"], { encoding: "utf8" }).stdout.trim()) || null;
+      assert.ok(lister, "the watchdog has no proc_info lister");
+    }
+    await new Promise((r) => setTimeout(r, 2500));         // one scan of the tree
+    // Only seisin: its group (the log stream with it) is left as it was.
+    process.kill(run.pid, "SIGKILL");
+    assert.ok(await until(() => sleepers(own).length === 0), "the agent outlived seisin");
+    if (stream) assert.ok(await until(() => !up(stream)), "the log stream outlived seisin");
+    assert.ok(await until(() => !up(dog), 5000), "the watchdog stayed behind");
+    if (lister) assert.ok(await until(() => !up(lister), 5000), "the lister stayed behind");
+  } finally {
+    killGroup(run);
+    for (const p of sleepers(own)) try { process.kill(p, "SIGKILL"); } catch {}
+    if (stream && up(stream)) try { process.kill(stream, "SIGKILL"); } catch {}
+  }
+});
+
 test("a run that ends by itself takes its watchdog with it", { skip }, async () => {
   const { dir, run } = start("/bin/sleep 3; echo done > done");
   try {

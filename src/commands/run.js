@@ -421,16 +421,18 @@ export async function run(config, argv) {
     env,
   });
   denials.attributeTo(child.pid);
-  // SIGKILL runs no handler below: what is left of the run if this process goes (watchdog.js).
-  const watchdog = startWatchdog(child.pid);
-  child.once("exit", () => watchdog.stop());
+  // SIGKILL runs no handler below: what is left of the run if this process goes (watchdog.js),
+  // the kernel's log stream with it. The runtime's exit ends the tree's watch; the
+  // stream's, once finishRun has closed it.
+  const watchdog = startWatchdog(child.pid, { also: denials.pid ? [denials.pid] : [] });
+  child.once("exit", () => watchdog.ended());
 
   const statusOf = passSignals(child);
   if (outStream) { child.stdout.pipe(outStream); child.stderr.pipe(errStream); }
 
   child.on("exit", (code, signal) => finishRun({
     config, role, runLabel, trace, audit, denials, brokerLog, sandbox,
-    cleanup, take, before, notify, statusOf, outStream, errStream,
+    cleanup, take, before, notify, statusOf, outStream, errStream, watchdog,
   }, code, signal));
   // Not a `throw`: in a listener it is an uncaught exception — exit 1, a
   // stack trace, and none of the cleanup. Said the way cli.js says any other
@@ -739,7 +741,7 @@ function prepareRunHome({ config, role, env, runTmp, observe }) {
 // statusOf reads live signal state after the drains, not a snapshot at exit.
 async function finishRun({
   config, role, runLabel, trace, audit, denials, brokerLog, sandbox,
-  cleanup, take, before, notify, statusOf, outStream, errStream,
+  cleanup, take, before, notify, statusOf, outStream, errStream, watchdog = null,
 }, code, signal) {
   // The exit code is the child's, and the output has to be all the way out
   // before we leave. Both halves were wrong once and neither was loud:
@@ -767,6 +769,7 @@ async function finishRun({
   // returns as soon as the stream goes quiet, so a run that was denied
   // nothing pays a tick.
   await denials.close({ drain: DRAIN_MS });
+  watchdog?.stop();
   // Before the directory goes: the hosts the sandbox's broker refused.
   for (const d of brokerDenials(brokerLog))
     append(logPath(config.root), { role, run: runLabel, ...trace, tool: "broker", source: sandbox.name, action: "connect",

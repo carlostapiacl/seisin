@@ -12,6 +12,13 @@
  * A pid is remembered with its start time, so a pid the system has handed to
  * something else since is never signalled.
  *
+ * Also the run's other helpers that no sandbox holds: the `log stream` that reads
+ * the kernel's denials (violations.js) is seisin's child, in seisin's group, and
+ * a SIGKILL to seisin alone left it running with nobody reading it — measured
+ * alive 37 s later with 0.10.7, whose predicate lets so little through that it
+ * seldom writes to the dead pipe and is seldom told. Named to the watchdog by pid
+ * (`also`), killed with the tree, and never followed down.
+ *
  * It gets an empty environment: a run's keys are in the parent's and have no
  * business here.
  */
@@ -155,44 +162,66 @@ export function follow(known, table) {
 /** The ones in `known` still alive as the same process. */
 export const alive = (known, table) => table.filter((r) => known.get(r.pid) === r.start).map((r) => r.pid);
 
-/** Started by the run, for its runtime's pid. `stop()` when the runtime has exited. */
-export function startWatchdog(rootPid) {
+/**
+ * Started by the run, for its runtime's pid and the pids of its other helpers
+ * (`also`). `ended()` when the runtime has exited: the tree is no longer the
+ * watchdog's, the helpers still are. `stop()` when the run is done with them too.
+ */
+export function startWatchdog(rootPid, { also = [] } = {}) {
   let child;
   try {
-    child = spawn(process.execPath, [fileURLToPath(import.meta.url), String(rootPid)], {
+    child = spawn(process.execPath, [fileURLToPath(import.meta.url), String(rootPid), ...also.filter(Number.isInteger).map(String)], {
       detached: true, env: {}, cwd: "/", stdio: ["pipe", "ignore", "ignore"],
     });
-  } catch { return { stop() {} }; }
+  } catch { return { pid: null, ended() {}, stop() {} }; }
   child.on("error", () => {});
   child.stdin.on("error", () => {});
   child.unref();
   child.stdin.unref?.();
-  return { stop() { try { child.stdin.end("stop\n"); } catch {} } };
+  return {
+    pid: child.pid,
+    ended() { try { child.stdin.write("ended\n"); } catch {} },
+    stop() { try { child.stdin.end("stop\n"); } catch {} },
+  };
 }
 
-function main(rootPid) {
+function main(rootPid, also) {
   const known = new Map();
+  const helpers = new Map();                 // pid → start, never followed down
   const source = tableSource();
-  let scanning = false;
+  let scanning = false, treeDone = false;
   const scan = (then) => {
     if (scanning && !then) return;
     scanning = true;
     source.table((table) => {
       scanning = false;
-      if (known.size === 0) {
+      if (known.size === 0 && !treeDone) {
         const root = table.find((r) => r.pid === rootPid);
         if (root) known.set(rootPid, root.start);
       }
-      follow(known, table);
+      for (const pid of also) if (!helpers.has(pid)) {
+        const r = table.find((x) => x.pid === pid);
+        if (r) helpers.set(pid, r.start);
+      }
+      if (!treeDone) follow(known, table);
       then?.(table);
     });
   };
-  const timer = setInterval(scan, SCAN_MS);
+  let timer = setInterval(scan, SCAN_MS);
   scan();
 
   let said = "";
   process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (d) => { said += d; });
+  process.stdin.on("data", (d) => {
+    said += d;
+    // The runtime has exited: what it left behind is not followed any more,
+    // and once the helpers are known there is nothing left to scan for.
+    if (!treeDone && said.includes("ended")) {
+      treeDone = true;
+      known.clear();
+      if (helpers.size === also.length) { clearInterval(timer); timer = null; }
+    }
+  });
   process.stdin.on("error", () => {});
   process.stdin.on("end", () => {
     clearInterval(timer);
@@ -200,8 +229,9 @@ function main(rootPid) {
     // A round for what was forked while the first was being killed.
     let rounds = 3;
     const sweep = () => scan((table) => {
-      for (const pid of alive(known, table)) {
-        if (pid === process.pid) continue;
+      const targets = [...alive(known, table), ...alive(helpers, table)];
+      for (const pid of targets) {
+        if (pid === process.pid || pid === rootPid && treeDone) continue;
         try { process.kill(pid, "SIGKILL"); } catch {}
       }
       if (--rounds > 0) setTimeout(sweep, 100);
@@ -211,4 +241,5 @@ function main(rootPid) {
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main(Number(process.argv[2]));
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  main(Number(process.argv[2]), process.argv.slice(3).map(Number).filter(Number.isInteger));
