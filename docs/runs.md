@@ -227,6 +227,11 @@ so a kill of seisin's group does not reach it. A small process outside the group
 run, and if the pipe closes without the run having said it finished, it kills what it has followed from the runtime
 down by parent pid, a child in its own session included.
 
+It looks at the process table every two seconds. On macOS it reads it from the kernel through proc_info(2), with a
+perl that ships with the system kept running for the whole run: about 8 ms of CPU a look, where `ps` cost ~90 ms
+with ~870 processes (2.5 to 4.5 % of a core for each run, for as long as the run lasts). Without that perl, or if
+its first answer does not show itself, it uses `ps` as before.
+
 Measured on macOS. **A process that double-forks is not caught**: once it has left the tree it cannot be found, and on
 macOS there is no way to adopt orphans. It stays confined by the sandbox and can keep writing inside its territory. A
 launcher with a folder only that run uses can look for what still has it open.
