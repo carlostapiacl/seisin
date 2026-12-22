@@ -10,6 +10,14 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.9 — 2026-12-22
+
+- **Runs under tartaros 0.1.0-alpha.39.** On Linux a run walks its writable roots once instead of two or
+  three times before the agent starts: the start-up warning is read off the run's own carve, and the carve
+  reuses the plan's walk. With `TARTAROS_GUARD_STATS=1` in seisin's environment, the trust-handoff guard
+  ends the run with one line on stderr saying how many calls it served and how long they took. Nothing
+  changes in what a role may read or write.
+
 ## 0.10.8 — 2026-12-22
 
 Measured on a Mac with a load average of 20 to 90 from other work; each figure was taken against 0.10.7 in
