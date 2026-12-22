@@ -80,7 +80,7 @@ function declared(n, config) {
  * one, otherwise a copy in a temp directory of its own, removed after. Only a
  * sandbox that was found is asked; one that was not is passed over as missing.
  */
-export function weigh(config, settings, { platform = process.platform, role = null, locate = true, file = null } = {}) {
+export function weigh(config, settings, { platform = process.platform, role = null, locate = true, file = null, cache = null, normalize = [] } = {}) {
   const list = sandboxesOf(config);
   const register = role ? machOf(config.roles?.[role]).register : [];
   const exempt = role ? handoffExemptOf(config, role) : [];
@@ -106,7 +106,7 @@ export function weigh(config, settings, { platform = process.platform, role = nu
       if (settled) return { sandbox, bin, unmet: [], warnings: [], notAsked: true, missing: bin ? null : sandbox.missing() };
       const own = settingsOf(sandbox, settings, { machRegister: register, handoffExempt: exempt, handoffScratch: scratchRoots, requests });
       const asked = sandbox.asksFile && locate && bin;
-      const ctx = { platform, role, bin, file: asked ? fileFor(own) : null };
+      const ctx = { platform, role, bin, file: asked ? fileFor(own) : null, cache, normalize };
       const { unmet, warnings } = sandbox.asksFile && !asked ? { unmet: [], warnings: [] }
         : sandbox.assess ? sandbox.assess(own, ctx) : { unmet: sandbox.unmet(own, ctx), warnings: [] };
       // `browsers`: a Mach service to register. srt's schema has no field for it
@@ -198,8 +198,8 @@ export function settingsOf(sandbox, settings, ctx) {
 }
 
 /** The sandbox and binary for one run, or an Error that says why each was passed over. */
-export function chooseSandbox(config, settings, { platform = process.platform, role = null, file = null } = {}) {
-  const { chosen, options } = weigh(config, settings, { platform, role, file });
+export function chooseSandbox(config, settings, { platform = process.platform, role = null, file = null, cache = null, normalize = [] } = {}) {
+  const { chosen, options } = weigh(config, settings, { platform, role, file, cache, normalize });
   if (chosen) return { sandbox: chosen.sandbox, bin: chosen.bin, options };
   // The one sandbox there is, missing: said exactly as it always was.
   if (options.length === 1 && options[0].missing)

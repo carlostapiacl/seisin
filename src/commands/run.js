@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 import { finished } from "node:stream/promises";
 import { constants as osConstants } from "node:os";
 import { mkdirSync, writeFileSync, existsSync, readFileSync, statSync, lstatSync } from "node:fs";
-import { join, dirname, delimiter, resolve } from "node:path";
+import { join, dirname, delimiter, resolve, basename } from "node:path";
 import { settingsFor, roleHome, loopbackVia, runTmpFor } from "../srt-settings.js";
 import { buildEnv } from "../env.js";
 import { traceFields } from "../trace.js";
@@ -249,7 +249,11 @@ export async function run(config, argv) {
    */
   // `browsers`: the Mach names to register (browsers.js).
   const { register: machRegister } = machOf(config.roles[role]);
-  const box = chooseSandbox(config, generated, { role });
+  // What tartaros said of these settings is kept between runs (sandboxes/tartaros.js):
+  // only a yes, keyed by the binary and the settings with this run's own directory
+  // written as a placeholder. The canary below is never kept.
+  const kept = join(theRun.root, ".cache", "tartaros");
+  const box = chooseSandbox(config, generated, { role, cache: kept, normalize: [theRun.id, basename(theRun.dir)] });
   if (box.error) throw box.error;
   const { sandbox, bin } = box;
   const handoffExempt = handoffExemptOf(config, role);
@@ -415,7 +419,7 @@ export async function run(config, argv) {
   // the run ends, so a denied host is a wall like any other instead of a line
   // on stderr. Only the agent's run gets it, not the canary's.
   const brokerLog = join(theRun.dir, "sandbox-log.jsonl");
-  const [runner, ...runnerArgs] = sandbox.wrap(bin, file, settings, boxed, { role, machRegister, log: brokerLog });
+  const [runner, ...runnerArgs] = sandbox.wrap(bin, file, settings, boxed, { role, machRegister, log: brokerLog, cache: kept });
   const child = spawn(runner, runnerArgs, {
     stdio: outStream ? ["inherit", "pipe", "pipe"] : "inherit",
     env,

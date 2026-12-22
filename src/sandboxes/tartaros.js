@@ -16,7 +16,7 @@
  * so a role tartaros cannot hold is passed over before it starts (or `seisin
  * check` says so), and the canary still checks every run that it can.
  */
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
@@ -94,19 +94,34 @@ export function dependencyTartaros(from = HERE) {
 }
 
 /** The command line for one run: the settings as they are, the role as a label. */
-/** Whether this tartaros takes `--egress-log` (0.1.0-alpha.18): asked once per binary. */
+/** Whether this tartaros takes `--egress-log` (0.1.0-alpha.18): asked once per binary, and kept on disk with `cache`. */
 const egressLog = new Map();
-export function supportsEgressLog(bin) {
+export function supportsEgressLog(bin, { cache = null } = {}) {
   if (!egressLog.has(bin)) {
-    const r = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 5000 });
-    egressLog.set(bin, `${r.stdout ?? ""}${r.stderr ?? ""}`.includes("--egress-log"));
+    const key = cache && binaryKey(bin, "help:--egress-log");
+    const kept = key && readKept(cache, key);
+    if (kept && typeof kept.yes === "boolean") egressLog.set(bin, kept.yes);
+    else {
+      const r = spawnSync(bin, ["--help"], { encoding: "utf8", timeout: 5000 });
+      const yes = `${r.stdout ?? ""}${r.stderr ?? ""}`.includes("--egress-log");
+      egressLog.set(bin, yes);
+      if (key && r.status === 0) writeKept(cache, key, { yes });
+    }
   }
   return egressLog.get(bin);
 }
 
 /**
- * What tartaros said of a settings file, by the binary (its real path, inode,
- * size and mtime) and the text of the settings.
+ * What tartaros said of a settings file, kept: by the binary (its real path,
+ * inode, size and mtime, so a new build is asked again even with the same
+ * version string) and the text of the settings, with `normalize` (the run's own
+ * directory, a different name in every run) written as one placeholder.
+ *
+ * Only a yes is kept. A refusal is asked again every time, so a policy that
+ * could not be held a minute ago is not refused for it now; and a yes that would
+ * be a no today fails closed anyway: `tartaros run` reads the same file through
+ * the same preflight and refuses it (exit 125). The canary is never kept: it is
+ * the proof that the boundary holds in this run, now (canary.js).
  */
 const EXPLAIN_FORMAT = 1;
 const explained = new Map();
@@ -124,6 +139,22 @@ function explainKey(bin, file, normalize = []) {
   try { text = readFileSync(file, "utf8"); } catch { return null; }
   for (const n of normalize) if (n) text = text.split(n).join("\u0000RUN\u0000");
   return binaryKey(bin, `explain\u0000${process.platform}\u0000${text}`);
+}
+
+function readKept(dir, key) {
+  try {
+    const kept = JSON.parse(readFileSync(join(dir, `${key}.json`), "utf8"));
+    return kept?.format === EXPLAIN_FORMAT ? kept : null;
+  } catch { return null; }
+}
+
+function writeKept(dir, key, value) {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = join(dir, `.${key}.${process.pid}.tmp`);
+    writeFileSync(tmp, JSON.stringify({ format: EXPLAIN_FORMAT, ...value }), { mode: 0o600 });
+    renameSync(tmp, join(dir, `${key}.json`));
+  } catch {}
 }
 
 /**
@@ -145,7 +176,7 @@ export async function explainAll(jobs, { limit = 4 } = {}) {
   return () => { for (const k of keys) explained.delete(k); };
 }
 
-export function tartarosArgv(bin, file, inner, { role = null, machRegister = [], log = null } = {}) {
+export function tartarosArgv(bin, file, inner, { role = null, machRegister = [], log = null, cache = null } = {}) {
   // A browser role gets tartaros's browser grants — the shared memory, IOKit
   // classes and sysctls a headless Chromium dies without (f7edae1) — and a
   // run-private TMPDIR, the only place it may open a unix socket (bcb0c69):
@@ -160,17 +191,21 @@ export function tartarosArgv(bin, file, inner, { role = null, machRegister = [],
   // Not --log, which also starts the effect collectors (more than a second a
   // run, measured). A tartaros older than the flag gets nothing: an unknown
   // option would refuse the run.
-  const record = log && supportsEgressLog(bin) ? ["--egress-log", log] : [];
+  const record = log && supportsEgressLog(bin, { cache }) ? ["--egress-log", log] : [];
   return [bin, "run", ...(role ? ["--role", role] : []), "--inherit-env", ...browser, ...record, "--settings", file, "--", ...inner];
 }
 
 /** What tartaros says of this file: what it cannot hold, and its warnings. Only asked of a binary that was found. */
-export function tartarosAssess(bin, file, { platform = process.platform } = {}) {
+export function tartarosAssess(bin, file, { platform = process.platform, cache = null, normalize = [] } = {}) {
   if (platform !== "darwin" && platform !== "linux") return { unmet: [`tartaros runs on macOS and Linux, not ${platform}`], warnings: [] };
-  const key = platform === process.platform ? explainKey(bin, file) : null;
+  const key = platform === process.platform ? explainKey(bin, file, normalize) : null;
   // An answer explainAll fetched for this caller, until it lets them go.
   if (key && explained.has(key)) return explained.get(key);
-  return assessCheck([bin, "explain", "--settings", "{policy}"], file, "tartaros");
+  const kept = key && cache ? readKept(cache, key) : null;
+  if (kept && Array.isArray(kept.warnings)) return { unmet: [], warnings: kept.warnings };
+  const got = assessCheck([bin, "explain", "--settings", "{policy}"], file, "tartaros");
+  if (key && cache && got.unmet.length === 0) writeKept(cache, key, { warnings: got.warnings });
+  return got;
 }
 
 export const tartarosUnmet = (bin, file, ctx) => tartarosAssess(bin, file, ctx).unmet;
@@ -225,8 +260,8 @@ export const tartaros = {
   handoffScratch: true,
   // Takes tartaros.requestRules: methods and paths per host.
   requestRules: true,
-  assess: (_settings, { bin, file, platform } = {}) => tartarosAssess(bin, file, { platform }),
-  unmet: (_settings, { bin, file, platform } = {}) => tartarosUnmet(bin, file, { platform }),
+  assess: (_settings, { bin, file, platform, cache, normalize } = {}) => tartarosAssess(bin, file, { platform, cache, normalize }),
+  unmet: (_settings, { bin, file, platform, cache, normalize } = {}) => tartarosUnmet(bin, file, { platform, cache, normalize }),
   wrap: (bin, file, _settings, inner, ctx) => tartarosArgv(bin, file, inner, ctx),
   // Every deny in its Seatbelt profile carries sandbox-runtime's tag
   // (`CMD64_<command>_END_<suffix>_SBX`), so violations.js attributes them

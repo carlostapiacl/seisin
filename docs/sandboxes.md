@@ -70,6 +70,14 @@ pinned to one version), and that is the one seisin runs. A tartaros on PATH is
 used only when that package is not there: installed with `--omit=optional`, or
 on a platform it has no binary for.
 
+A run keeps tartaros's yes (since 0.10.8): in seisin's runs root, keyed by the binary (its real path,
+inode, size and mtime) and the settings' text with the run's own directory written as a placeholder, so
+the next run of the same role skips `explain` (~54 ms) and `--help` (~16 ms). A no is never kept: it is
+asked again every time. A kept yes that would be a no today fails closed, because `tartaros run` reads
+the same file through the same preflight and refuses it. The canary is never kept: it is the proof that
+the boundary holds in this run. `seisin check` keeps nothing; it asks about every role at once, four at
+a time.
+
 What decides whether it can hold a role is tartaros, not this page: as it
 learns a field, roles that needed it start being given to it, with nothing to
 change in seisin. What `explain` prints as `warning:` while saying yes,
