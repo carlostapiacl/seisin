@@ -12,7 +12,7 @@ import { finished } from "node:stream/promises";
 import { constants as osConstants } from "node:os";
 import { mkdirSync, writeFileSync, existsSync, readFileSync, statSync, lstatSync } from "node:fs";
 import { join, dirname, delimiter, resolve } from "node:path";
-import { settingsFor, roleHome, loopbackVia } from "../srt-settings.js";
+import { settingsFor, roleHome, loopbackVia, runTmpFor } from "../srt-settings.js";
 import { buildEnv } from "../env.js";
 import { traceFields } from "../trace.js";
 import { resolveKeys } from "../keys.js";
@@ -441,26 +441,6 @@ export async function run(config, argv) {
   });
 }
 
-/**
- * The run's temp directory: one the role may write, never the runtime's.
- *
- * sandbox-runtime hands every child `/tmp/claude` as TMPDIR, and that
- * directory is now denied (srt-settings.js, SHARED_TMP). It takes CLAUDE_CODE_TMPDIR
- * instead when set, so that is where the run's goes: the role's own tmp under
- * `isolate = "home"`, else the parent's TMPDIR when the role may already write
- * it, else one made for this run beside the runs root, granted to it alone. A caller's
- * own CLAUDE_CODE_TMPDIR is kept only if the role may write it: an
- * environment variable is not a way to widen the policy.
- */
-function runTmpFor({ config, role, theRun, observe, agent }) {
-  const granted = writePathsOf(config, config.roles[role], { observe, agent });
-  const writable = (p) => !!p && [p, realOrSelf(p)].some((q) =>
-    granted.some((g) => q === g || q === realOrSelf(g) || q.startsWith(g + "/") || q.startsWith(realOrSelf(g) + "/")));
-  const isolatedHome = config.isolate === "home" || config.isolate === true;
-  const runTmp = [process.env.CLAUDE_CODE_TMPDIR,
-    isolatedHome ? join(roleHome(config, role), "tmp") : process.env.TMPDIR].find(writable);
-  return runTmp || theRun.tmp();
-}
 
 /** The run's first lines: what the role gets, and what it can write but not read. */
 function sayWhatItGets({ config, role, env, dropped, settings, agent, observe, sockPath }) {

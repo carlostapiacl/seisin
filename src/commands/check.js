@@ -10,9 +10,9 @@ import { stateDir } from "../state.js";
 const say = out;
 import { measureSystemLog } from "../violations.js";
 import { join } from "node:path";
-import { settingsFor } from "../srt-settings.js";
+import { settingsFor, runTmpFor } from "../srt-settings.js";
 import { weigh, DEFAULT_PROVIDERS } from "../sandboxes/index.js";
-import { runsRoot } from "../rundir.js";
+import { runsRoot, TMP_NAME } from "../rundir.js";
 import { channelName } from "../spool.js";
 
 /**
@@ -74,7 +74,10 @@ const SYSTEM_LOG_SECONDS = 3;
  * `seisin run` that a role cannot be held by the sandbox the config asked for.
  * The settings are the ones a run would build, down to a channel in the runs
  * root, so a sandbox that cannot re-open this run's directory is caught here
- * too. Printed only when `[sandbox] provider` is set: without it every role
+ * too, and the temp directory a run hands the role (srt-settings.js, runTmpFor):
+ * without it a role that writes nothing reached tartaros with no writable root,
+ * which its `explain` refuses since 0.1.0-alpha.36, so check said "no sandbox
+ * can hold it" of a role every run held. Named, not made: check writes nothing. Printed only when `[sandbox] provider` is set: without it every role
  * runs under srt, as it always has, and there is nothing to choose.
  */
 export function sandboxes(config, only = null, { platform = process.platform, quiet = false } = {}) {
@@ -85,7 +88,8 @@ export function sandboxes(config, only = null, { platform = process.platform, qu
   for (const r of Object.values(config.roles)) {
     if (only && r.name !== only) continue;
     let settings;
-    try { settings = settingsFor(config, r.name, sock); } catch (e) { rows.push({ role: r.name, chosen: null, error: e.message }); continue; }
+    const tmp = runTmpFor({ config, role: r.name, theRun: { tmp: () => join(dirname(runsRoot()), TMP_NAME, "check") } });
+    try { settings = settingsFor(config, r.name, sock, false, { tmp }); } catch (e) { rows.push({ role: r.name, chosen: null, error: e.message }); continue; }
     const { chosen, options } = weigh(config, settings, { platform, role: r.name });
     rows.push({ role: r.name, chosen: chosen?.sandbox.name ?? null, bin: chosen?.bin ?? null,
       options: options.map((o) => ({ name: o.sandbox.name, missing: o.missing, unmet: o.unmet, warnings: o.warnings })) });
