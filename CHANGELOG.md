@@ -10,6 +10,16 @@ changed rather than failing on the old spelling.
 
 ## Unreleased
 
+## 0.10.7 — 2026-12-22
+
+- **Runs under tartaros 0.1.0-alpha.38.** On Linux its trust-handoff guard no longer runs out of file descriptors
+  in a long run (after some 250 short processes every file the agent created was refused).
+- **`seisin check` no longer says a role that writes nothing cannot be held.** A run always hands the role a temp
+  directory of its own, so tartaros gets a writable root; check built the settings without it, and since tartaros
+  0.1.0-alpha.36 `explain` refuses settings with none (`no writable roots`). So `check` (and `check --json`, which
+  launchers read before starting) answered "no sandbox can hold it" for a role that every `seisin run` held.
+  check now names the same temp directory a run would get, without making it. Nothing is opened in the repo.
+
 ## 0.10.6 — 2026-12-18
 
 - **A run opened from Runs, or from a link to it, is put in view.** It was opened two screens down, under the

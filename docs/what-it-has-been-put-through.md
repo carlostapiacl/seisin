@@ -9,12 +9,12 @@ the defects I found myself. Open findings are listed as open.
 Node 18/20/22/24, on every pull request and every push to `main`. A release is published only
 from CI, after that passes ([publish.yml](../.github/workflows/publish.yml)), with npm provenance.
 
-Last run, 2026-12-18: 1305 tests on macOS, all eight jobs green. On Node 24:
+Last run, 2026-12-22: 1306 tests on macOS, all eight jobs green. On Node 24:
 
 | | tests | pass | skipped |
 |---|---|---|---|
-| macOS | 1305 | 1295 | 10 |
-| Ubuntu 24.04 | 1304 | 1274 | 30 |
+| macOS | 1306 | 1296 | 10 |
+| Ubuntu 24.04 | 1305 | 1275 | 30 |
 
 The skips are platform tests. Some tests run real commands through the real sandbox and check
 what the kernel did; 26 of them are the core boundary file, `test/sandbox.test.js`, and the job

@@ -97,6 +97,33 @@ export function loopbackVia(role, cmd, sandbox = "srt") {
 export const SHARED_TMP = { darwin: ["/tmp/claude", "/private/tmp/claude"], linux: ["/tmp/claude"] };
 
 /**
+ * The run's temp directory: one the role may write, never the runtime's.
+ *
+ * sandbox-runtime hands every child `/tmp/claude` as TMPDIR, and that
+ * directory is now denied (srt-settings.js, SHARED_TMP). It takes CLAUDE_CODE_TMPDIR
+ * instead when set, so that is where the run's goes: the role's own tmp under
+ * `isolate = "home"`, else the parent's TMPDIR when the role may already write
+ * it, else one made for this run beside the runs root, granted to it alone. A caller's
+ * own CLAUDE_CODE_TMPDIR is kept only if the role may write it: an
+ * environment variable is not a way to widen the policy.
+ *
+ * Here, and not in commands/run.js, because `check` asks the same question: a
+ * run always gets one writable root, even for a role that writes nothing, and
+ * tartaros refuses settings without any (its preflight, since 0.1.0-alpha.36,
+ * which `explain` runs too). `theRun.tmp` makes the directory; check passes one
+ * that only names it.
+ */
+export function runTmpFor({ config, role, theRun, observe, agent }) {
+  const granted = writePathsOf(config, config.roles[role], { observe, agent });
+  const writable = (p) => !!p && [p, realOrSelf(p)].some((q) =>
+    granted.some((g) => q === g || q === realOrSelf(g) || q.startsWith(g + "/") || q.startsWith(realOrSelf(g) + "/")));
+  const isolatedHome = config.isolate === "home" || config.isolate === true;
+  const runTmp = [process.env.CLAUDE_CODE_TMPDIR,
+    isolatedHome ? join(roleHome(config, role), "tmp") : process.env.TMPDIR].find(writable);
+  return runTmp || theRun.tmp();
+}
+
+/**
  * The settings one role gets.
  *
  * `spool` is the path of the parent's audit socket, when a parent is holding

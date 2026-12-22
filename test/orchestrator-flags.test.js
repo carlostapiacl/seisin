@@ -94,6 +94,21 @@ test("check --json says what this seisin can do and which sandbox each role gets
   assert.equal(typeof j.ok, "boolean");
 });
 
+test("check --json: a role that writes nothing is held by tartaros, as its runs are", { skip }, () => {
+  // A run hands every role a temp directory of its own, so tartaros always gets
+  // a writable root. check built the settings without it, and since tartaros
+  // 0.1.0-alpha.36 `explain` refuses "no writable roots": check said no sandbox
+  // could hold a role that every run held (wapentake's probe, 18-12).
+  writeFileSync(join(folder, "writes-nothing.json"), JSON.stringify({
+    runtime: { read: "territory", isolate: "credentials", writes: [] },
+    sandbox: { provider: "tartaros" }, roles: { probe: { writes: [] } } }));
+  const r = seisin(["check", "--json", "--policy", join(folder, "writes-nothing.json"), "--state-dir", join(folder, "state-wn")]);
+  const role = JSON.parse(r.stdout).roles.find((x) => x.role === "probe");
+  assert.equal(role.sandbox, "tartaros", JSON.stringify(role.unmet));
+  const run = seisin(["run", "probe", "--policy", join(folder, "writes-nothing.json"), "--state-dir", join(folder, "state-wn"), "--agent", "none", "--", "/bin/sh", "-c", "exit 0"]);
+  assert.equal(run.status, 0, run.stderr);
+});
+
 test("check --json --verify runs the verify and says how it went: a failing one is not ok", { skip }, () => {
   writeFileSync(join(folder, "verify-fails.json"), JSON.stringify({ roles: { dev: { writes: ["src/**"], verify: ["false"] } } }));
   const r = seisin(["check", "--json", "--verify", "--policy", join(folder, "verify-fails.json"), "--state-dir", join(folder, "state-vf")]);

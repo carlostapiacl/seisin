@@ -301,8 +301,12 @@ test("a declared sandbox that ignores the policy starts nothing: the canary stop
 function pinnedTartarosSkip() {
   const bin = dependencyTartaros();
   if (!bin) return false;
-  const file = join(scratch("seisin-tt-host-"), "settings.json");
-  writeFileSync(file, JSON.stringify(settings()));
+  const box = scratch("seisin-tt-host-");
+  const file = join(box, "settings.json");
+  // With a writable root, as every run's settings have: since tartaros
+  // 0.1.0-alpha.36 `explain` refuses settings with none, and this test skipped
+  // on every host ("no writable roots") instead of saying whether the host holds.
+  writeFileSync(file, JSON.stringify(settings({ fs: { allowWrite: [box] } })));
   const r = spawnSync(bin, ["explain", "--settings", file], { encoding: "utf8" });
   return r.status === 0 ? false : `the pinned tartaros cannot run here: ${(r.stderr || r.stdout).trim().split("\n").pop()}`;
 }
